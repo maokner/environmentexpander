@@ -1,0 +1,58 @@
+[
+  {
+    "id": 1,
+    "name": "Honda Odyssey",
+    "category": "van",
+    "daily_rate": 190.0,
+    "description": "Eight seats and room for luggage."
+  },
+  {
+    "id": 2,
+    "name": "Toyota Corolla",
+    "category": "compact",
+    "daily_rate": 85.0,
+    "description": "A compact car for city trips."
+  },
+  {
+    "id": 3,
+    "name": "Toyota RAV4",
+    "category": "suv",
+    "daily_rate": 125.0,
+    "description": "Five seats with extra cargo space."
+  },
+  {
+    "id": 4,
+    "name": "Rental vehicle 4",
+    "category": "van",
+    "daily_rate": 204.01,
+    "description": "A comfortable choice for a relaxed day on the road."
+  },
+  {
+    "id": 5,
+    "name": "Rental vehicle 5",
+    "category": "van",
+    "daily_rate": 67.69,
+    "description": "A simple, affordable pick for quick local errands."
+  },
+  {
+    "id": 6,
+    "name": "Rental vehicle 6",
+    "category": "suv",
+    "daily_rate": 152.33,
+    "description": "Handy for a weekend away from the usual routine."
+  },
+  {
+    "id": 7,
+    "name": "Rental vehicle 7",
+    "category": "van",
+    "daily_rate": 243.88,
+    "description": "A refined option when the trip calls for something extra."
+  },
+  {
+    "id": 8,
+    "name": "Rental vehicle 8",
+    "category": "van",
+    "daily_rate": 170.84,
+    "description": "Practical transport for everyday plans around town."
+  }
+]

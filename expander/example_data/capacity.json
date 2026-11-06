@@ -1,0 +1,68 @@
+{
+  "name": "Workshop capacity expansion",
+  "entities": [
+    {
+      "table": "resources",
+      "target_count": 5,
+      "generators": {
+        "id": {
+          "kind": "sequence"
+        },
+        "name": {
+          "kind": "sequence",
+          "prefix": "Workshop "
+        },
+        "capacity": {
+          "kind": "integer",
+          "min": 100.0,
+          "max": 120.0
+        }
+      }
+    },
+    {
+      "table": "allocations",
+      "target_count": 30,
+      "generators": {
+        "id": {
+          "kind": "sequence"
+        },
+        "resource_id": {
+          "kind": "reference",
+          "target_table": "resources",
+          "target_field": "id"
+        },
+        "amount": {
+          "kind": "integer",
+          "min": 1.0,
+          "max": 5.0
+        },
+        "status": {
+          "kind": "choice",
+          "values": [
+            "active",
+            "cancelled"
+          ]
+        }
+      }
+    }
+  ],
+  "rules": [
+    {
+      "id": "seat-capacity",
+      "template": "capacity",
+      "table": "allocations",
+      "target_table": "resources",
+      "target_field": "id",
+      "group_field": "resource_id",
+      "amount_field": "amount",
+      "capacity_field": "capacity",
+      "status_field": "status",
+      "statuses": [
+        "active"
+      ],
+      "source": "documented",
+      "evidence": "Only active allocations consume resource capacity.",
+      "confirmed": true
+    }
+  ]
+}

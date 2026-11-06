@@ -1,0 +1,112 @@
+{
+  "name": "Grok text generation and semantic review",
+  "entities": [
+    {
+      "table": "bookings",
+      "target_count": 4,
+      "generators": {
+        "id": {
+          "kind": "sequence",
+          "prefix": "expanded-"
+        },
+        "vehicle_id": {
+          "kind": "reference",
+          "target_table": "vehicles",
+          "target_field": "id"
+        },
+        "start_date": {
+          "kind": "date",
+          "start": "2026-11-01",
+          "days": 20
+        },
+        "end_date": {
+          "kind": "date",
+          "start": "2026-11-02",
+          "days": 30
+        },
+        "status": {
+          "kind": "choice",
+          "values": [
+            "confirmed",
+            "cancelled"
+          ]
+        }
+      }
+    },
+    {
+      "table": "vehicles",
+      "target_count": 8,
+      "generators": {
+        "id": {
+          "kind": "sequence",
+          "prefix": "expanded-"
+        },
+        "name": {
+          "kind": "sequence",
+          "prefix": "Rental vehicle "
+        },
+        "category": {
+          "kind": "choice",
+          "values": [
+            "compact",
+            "van",
+            "suv"
+          ]
+        },
+        "daily_rate": {
+          "kind": "number",
+          "min": 60.0,
+          "max": 250.0
+        },
+        "description": {
+          "kind": "text",
+          "guidance": "One short, varied rental listing description. Keep it generic: no promises about seats, vehicle category, or equipment."
+        }
+      }
+    }
+  ],
+  "rules": [
+    {
+      "id": "fk-bookings-0",
+      "template": "relationship",
+      "table": "bookings",
+      "field": "vehicle_id",
+      "target_table": "vehicles",
+      "target_field": "id",
+      "source": "schema",
+      "evidence": "SQLite foreign key",
+      "confirmed": true
+    },
+    {
+      "id": "positive-rate",
+      "template": "range",
+      "table": "vehicles",
+      "field": "daily_rate",
+      "min": 0.01,
+      "source": "schema",
+      "evidence": "CHECK(daily_rate > 0)",
+      "confirmed": true
+    },
+    {
+      "id": "booking-dates",
+      "template": "field_order",
+      "table": "bookings",
+      "field": "start_date",
+      "other": "end_date",
+      "source": "schema",
+      "evidence": "CHECK(end_date > start_date)",
+      "confirmed": true
+    },
+    {
+      "id": "listing-review",
+      "template": "plausibility",
+      "table": "vehicles",
+      "guidance": "Check whether descriptions read naturally and identify duplicated passages. Generic descriptions are acceptable. Do not infer unmentioned equipment.",
+      "confirmed": true
+    }
+  ],
+  "mess_rate": 0.2,
+  "mess_targets": [
+    "vehicles.description"
+  ]
+}

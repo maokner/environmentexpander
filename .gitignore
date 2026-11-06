@@ -1,0 +1,14 @@
+# Build outputs and the Claude Code call cache
+runs/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Local
+.DS_Store
+.env

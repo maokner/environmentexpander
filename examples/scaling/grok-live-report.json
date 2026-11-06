@@ -1,0 +1,147 @@
+{
+  "status": "complete",
+  "tables": [
+    {
+      "table": "vehicles",
+      "before": 3,
+      "after": 12,
+      "accepted": 9,
+      "rejected": 0
+    },
+    {
+      "table": "bookings",
+      "before": 1,
+      "after": 24,
+      "accepted": 23,
+      "rejected": 16
+    }
+  ],
+  "clean_audit": {
+    "checks": [
+      {
+        "id": "fk-bookings-0",
+        "template": "relationship",
+        "violations": 0,
+        "status": "checked"
+      },
+      {
+        "id": "fk-bookings-vehicle",
+        "template": "relationship",
+        "violations": 0,
+        "status": "checked"
+      },
+      {
+        "id": "doc-vehicle-category",
+        "template": "allowed_values",
+        "violations": 0,
+        "status": "checked"
+      },
+      {
+        "id": "doc-booking-status",
+        "template": "allowed_values",
+        "violations": 0,
+        "status": "checked"
+      },
+      {
+        "id": "doc-daily-rate-positive",
+        "template": "range",
+        "violations": 0,
+        "status": "checked"
+      },
+      {
+        "id": "doc-booking-date-order",
+        "template": "field_order",
+        "violations": 0,
+        "status": "checked"
+      },
+      {
+        "id": "plaus-vehicle-description",
+        "template": "plausibility",
+        "violations": null,
+        "status": "pending_review"
+      }
+    ],
+    "foreign_key_violations": [],
+    "integrity": [
+      "ok"
+    ],
+    "hard_pass": true
+  },
+  "messy_audit": {
+    "checks": [
+      {
+        "id": "fk-bookings-0",
+        "template": "relationship",
+        "violations": 0,
+        "status": "checked"
+      },
+      {
+        "id": "fk-bookings-vehicle",
+        "template": "relationship",
+        "violations": 0,
+        "status": "checked"
+      },
+      {
+        "id": "doc-vehicle-category",
+        "template": "allowed_values",
+        "violations": 0,
+        "status": "checked"
+      },
+      {
+        "id": "doc-booking-status",
+        "template": "allowed_values",
+        "violations": 0,
+        "status": "checked"
+      },
+      {
+        "id": "doc-daily-rate-positive",
+        "template": "range",
+        "violations": 0,
+        "status": "checked"
+      },
+      {
+        "id": "doc-booking-date-order",
+        "template": "field_order",
+        "violations": 0,
+        "status": "checked"
+      },
+      {
+        "id": "plaus-vehicle-description",
+        "template": "plausibility",
+        "violations": null,
+        "status": "pending_review"
+      }
+    ],
+    "foreign_key_violations": [],
+    "integrity": [
+      "ok"
+    ],
+    "hard_pass": true
+  },
+  "skipped_rules": [
+    "plaus-booking-span"
+  ],
+  "semantic_reviews": [
+    {
+      "id": "plaus-vehicle-description",
+      "status": "reviewed",
+      "sample_size": 12,
+      "findings": [
+        "Record 12 (Lexus LM, van) describes four lounge seats and limited space left for luggage, which misses the van emphasis on luggage room.",
+        "Record 10 (Ford Transit Connect, van) describes two front seats and a squared cargo area for packages, which misses the van emphasis on passenger seats and luggage room.",
+        "Record 7 (Mercedes-Benz Sprinter, van) describes a tall cargo bay and flexible seating for a crew or a large party, and does not describe luggage room.",
+        "Record 3 (Toyota RAV4, suv) describes five seats and extra cargo space, and does not describe a mid-size cabin.",
+        "Record 6 (Jeep Grand Cherokee, suv) describes five seats and a rear cargo hold, and does not describe a mid-size cabin.",
+        "Record 11 (BMW 2 Series, compact) describes four seats and a small trunk for suitcases, and does not describe city trips or a smaller cabin.",
+        "Record 9 (Audi A3, compact) describes five seats, a compact trunk, and short trips, and does not describe city trips or a smaller cabin.",
+        "Record 2 (Toyota Corolla, compact) describes a compact car for city trips, and does not describe a smaller cabin."
+      ],
+      "explanation": "The guidance asks each description to match its category: compact cars suit city trips and smaller cabins, vans emphasize passenger seats and luggage room, and SUVs emphasize cargo space and a mid-size cabin. Names should be distinct real vehicle model names. This review covers only the 12 records in the sample. All 12 names are distinct and are real production model names, so the name check has no findings. Four van descriptions match: Honda Odyssey (id 1), Dodge Grand Caravan (id 5), Chrysler Pacifica (id 8), and Kia Carnival (id 4) each state passenger seating and room for luggage or cargo. Three van descriptions do not: Lexus LM (id 12) states limited luggage space, Ford Transit Connect (id 10) is a two-seat package hauler, and Mercedes-Benz Sprinter (id 7) leads with a cargo bay and does not mention luggage room. Both SUV descriptions, Toyota RAV4 (id 3) and Jeep Grand Cherokee (id 6), mention cargo space and five seats and omit a mid-size cabin. All three compact descriptions are incomplete on the cabin criterion: BMW 2 Series (id 11) and Audi A3 (id 9) omit city trips and a smaller cabin, and Toyota Corolla (id 2) covers city trips only. Daily rates are outside the guidance and were not reviewed."
+    }
+  ],
+  "limitations": [
+    "Tool implementations are not executed; tool behavior tests require a harness adapter.",
+    "Semantic review covers at most 30 rows per rule.",
+    "Mess is limited to nullable, unconstrained text fields and only generated records."
+  ]
+}

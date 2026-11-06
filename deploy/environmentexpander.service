@@ -1,0 +1,15 @@
+[Unit]
+Description=EnvironmentExpander LAN workbench
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/environmentexpander
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/environmentexpander/.venv/bin/expander serve --host 0.0.0.0 --allow-host 192.168.1.75 --backend grok
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

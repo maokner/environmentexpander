@@ -1,0 +1,15 @@
+{
+  "kind": "missing_text",
+  "changes": [
+    {
+      "table": "vehicles",
+      "key_field": "id",
+      "key": 4,
+      "field": "description",
+      "before": "A comfortable choice for a relaxed day on the road.",
+      "after": null
+    }
+  ],
+  "eligible_records": 5,
+  "touched_records": 1
+}

@@ -1,0 +1,105 @@
+{
+  "status": "complete",
+  "tables": [
+    {
+      "table": "vehicles",
+      "before": 3,
+      "after": 8,
+      "accepted": 5,
+      "rejected": 0
+    },
+    {
+      "table": "bookings",
+      "before": 1,
+      "after": 4,
+      "accepted": 3,
+      "rejected": 3
+    }
+  ],
+  "clean_audit": {
+    "checks": [
+      {
+        "id": "fk-bookings-0",
+        "template": "relationship",
+        "violations": 0,
+        "status": "checked"
+      },
+      {
+        "id": "positive-rate",
+        "template": "range",
+        "violations": 0,
+        "status": "checked"
+      },
+      {
+        "id": "booking-dates",
+        "template": "field_order",
+        "violations": 0,
+        "status": "checked"
+      },
+      {
+        "id": "listing-review",
+        "template": "plausibility",
+        "violations": null,
+        "status": "pending_review"
+      }
+    ],
+    "foreign_key_violations": [],
+    "integrity": [
+      "ok"
+    ],
+    "hard_pass": true
+  },
+  "messy_audit": {
+    "checks": [
+      {
+        "id": "fk-bookings-0",
+        "template": "relationship",
+        "violations": 0,
+        "status": "checked"
+      },
+      {
+        "id": "positive-rate",
+        "template": "range",
+        "violations": 0,
+        "status": "checked"
+      },
+      {
+        "id": "booking-dates",
+        "template": "field_order",
+        "violations": 0,
+        "status": "checked"
+      },
+      {
+        "id": "listing-review",
+        "template": "plausibility",
+        "violations": null,
+        "status": "pending_review"
+      }
+    ],
+    "foreign_key_violations": [],
+    "integrity": [
+      "ok"
+    ],
+    "hard_pass": true
+  },
+  "skipped_rules": [],
+  "semantic_reviews": [
+    {
+      "id": "listing-review",
+      "status": "reviewed",
+      "sample_size": 8,
+      "findings": [
+        "All eight descriptions read naturally as short rental blurbs. Grammar, word order, and tone match ordinary catalog copy, including the noun-phrase lines for Honda Odyssey (id 1) and Toyota RAV4 (id 3).",
+        "No duplicated passages appear in this sample. Each description is distinct, and no clause is shared word-for-word across records.",
+        "Descriptions for Rental vehicle 4, 5, 6, 7, and 8 are generic. Generic wording is acceptable under the review guidance.",
+        "The check covers only these eight records."
+      ],
+      "explanation": "Each description was read for natural English and compared with the others for repeated passages. All eight are grammatical and idiomatic. Ids 1 and 3 are brief feature lines; the other six are short promotional sentences. Wording does not overlap: seat and cargo lines differ, and the generic lines use different phrases for local trips, weekends, and longer drives. Generic copy on the unnamed vans and the unnamed SUV was treated as acceptable. Nothing in the descriptions was expanded into equipment the text does not name. This is a sample review only and does not speak for the rest of the database."
+    }
+  ],
+  "limitations": [
+    "Tool implementations are not executed; tool behavior tests require a harness adapter.",
+    "Semantic review covers at most 30 rows per rule.",
+    "Mess is limited to nullable, unconstrained text fields and only generated records."
+  ]
+}

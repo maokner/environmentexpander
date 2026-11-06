@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>EnvironmentExpander</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/"
+        >E<span>↗</span> <strong>EnvironmentExpander</strong></a
+      ><a
+        class="header-link"
+        href="/presentation.html"
+        target="_blank"
+        rel="noopener"
+        >How it works ↗</a
+      >
+    </header>
+    <div class="workspace">
+      <aside>
+        <p class="aside-label">YOUR EXPANSION</p>
+        <nav class="step-nav" aria-label="Expansion steps">
+          <button data-step="upload" class="current">
+            <span class="step-number">1</span
+            ><span>Upload database<small>Start with a SQLite file</small></span>
+          </button>
+          <button data-step="scale" disabled>
+            <span class="step-number">2</span
+            ><span
+              >Choose the size<small>Pick tables and row counts</small></span
+            >
+          </button>
+          <button data-step="review" disabled>
+            <span class="step-number">3</span
+            ><span
+              >Review &amp; generate<small
+                >Check how data is created</small
+              ></span
+            >
+          </button>
+          <button data-step="results" disabled>
+            <span class="step-number">4</span
+            ><span>Download<small>Get your expanded database</small></span>
+          </button>
+        </nav>
+        <div id="source-info" hidden>
+          <p class="aside-label">SOURCE DATABASE</p>
+          <strong id="source-name"></strong>
+          <p id="source-detail"></p>
+          <button id="start-over" class="text-button">
+            Choose another database
+          </button>
+        </div>
+        <div class="aside-bottom">
+          <span class="protection-mark">✓</span
+          ><strong>Your original stays intact.</strong>
+          <p>We work on a copy and return a new database.</p>
+        </div>
+      </aside>
+      <main>
+        <div id="notice" role="status" aria-live="polite" hidden></div>
+        <section id="upload-view" aria-labelledby="upload-title">
+          <div class="eyebrow">STEP 1 OF 4</div>
+          <h1 id="upload-title">Expand your SQLite database.</h1>
+          <p class="intro">
+            Upload a database you already have. Choose how many rows to add,
+            then download a larger copy with its original data preserved.
+          </p>
+          <form id="import-form">
+            <div id="dropzone" class="dropzone">
+              <div class="file-glyph" aria-hidden="true">＋</div>
+              <h2>Drop your SQLite file here</h2>
+              <p>Supports .sqlite, .sqlite3, and .db · Up to 20 MB</p>
+              <label class="file-button"
+                >Choose SQLite file<input
+                  id="database-file"
+                  type="file"
+                  required
+                  accept=".sqlite,.sqlite3,.db"
+                  aria-label="SQLite database"
+              /></label>
+              <div id="selected-file" hidden></div>
+            </div>
+            <details class="optional-context">
+              <summary>
+                Add documentation or tool definitions <span>optional</span>
+              </summary>
+              <p>
+                These help AI suggestions understand your data. You can expand a
+                database without them.
+              </p>
+              <div class="context-files">
+                <label
+                  >API documentation<input
+                    id="docs-file"
+                    type="file"
+                    accept=".md,.txt" /></label
+                ><label
+                  >Tool definitions (JSON)<input
+                    id="tools-file"
+                    type="file"
+                    accept=".json"
+                /></label>
+              </div>
+            </details>
+            <p id="import-error" class="error-text" role="alert"></p>
+            <div class="action-row">
+              <span
+                >Only a copy is uploaded. Your file is never overwritten.</span
+              ><button
+                id="import-submit"
+                type="submit"
+                class="primary"
+                disabled
+              >
+                Read database →
+              </button>
+            </div>
+          </form>
+          <div class="demo-strip">
+            <div>
+              <h3>Want to try it first?</h3>
+              <p>Use a small car rental database. No AI account needed.</p>
+            </div>
+            <button id="demo-button">Try the example →</button>
+          </div>
+        </section>
+        <section id="scale-view" hidden aria-labelledby="scale-title">
+          <div class="eyebrow">STEP 2 OF 4</div>
+          <h1 id="scale-title">How much should we add?</h1>
+          <p class="intro">
+            Choose the tables to expand. Enter the number of new rows, or use a
+            multiplier. Tables you leave off stay at their current size.
+          </p>
+          <div class="scale-tools">
+            <div id="database-summary"></div>
+            <div class="presets" role="group" aria-label="Quick size settings">
+              <span>Grow all tables</span><button data-multiplier="2">2×</button
+              ><button data-multiplier="5">5×</button
+              ><button data-multiplier="10">10×</button
+              ><button id="clear-scale" class="text-button">Reset</button>
+            </div>
+          </div>
+          <div id="scale-tables"></div>
+          <details class="data-preview">
+            <summary>Preview your existing data</summary>
+            <p>
+              Up to five sample rows per table. These records will be preserved.
+            </p>
+            <div id="seed-tables"></div>
+          </details>
+          <div class="action-row">
+            <div id="scale-total"></div>
+            <button id="review-button" class="primary" disabled>
+              Review expansion →
+            </button>
+          </div>
+        </section>
+        <section id="review-view" hidden aria-labelledby="review-title">
+          <div class="eyebrow">STEP 3 OF 4</div>
+          <h1 id="review-title">Check your expansion.</h1>
+          <p class="intro">
+            We prepared settings from your database. Keep the defaults to reuse
+            existing values, or customize how each field is generated.
+          </p>
+          <div id="review-summary" class="review-summary"></div>
+          <div class="section-heading">
+            <div>
+              <h2>How new rows are created</h2>
+              <p>
+                New IDs, valid relationships, and values sampled from your
+                existing data.
+              </p>
+            </div>
+            <button id="edit-size" class="text-button">Edit size</button>
+          </div>
+          <div id="entity-list"></div>
+          <div class="ai-option">
+            <div>
+              <h3>Want more varied or realistic data?</h3>
+              <p>
+                Ask AI to suggest field generators and domain rules. Review its
+                suggestions before continuing. Your chosen row counts stay the
+                same.
+              </p>
+            </div>
+            <div class="ai-controls">
+              <label
+                >Model<select
+                  id="backend-select"
+                  aria-label="Model backend"
+                ></select></label
+              ><button id="recommend-button">Suggest with Grok</button
+              ><span id="backend-status"></span>
+            </div>
+          </div>
+          <div class="section-heading">
+            <div>
+              <h2>
+                Rules your data must follow
+                <span id="rule-count" class="count"></span>
+              </h2>
+              <p>
+                SQLite constraints always apply. Extra rules below are checked
+                on every new row.
+              </p>
+            </div>
+            <button id="add-rule">＋ Add rule</button>
+          </div>
+          <div id="rules-list"></div>
+          <details id="mess-options" class="advanced">
+            <summary>Add missing values <span>optional</span></summary>
+            <p>
+              Start with clean data. Then create a second copy with some
+              generated descriptions or other nullable text fields removed.
+              Every change is recorded.
+            </p>
+            <div class="mess-settings">
+              <label
+                >New records to affect (%)<input
+                  id="mess-rate"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="1"
+              /></label>
+              <fieldset>
+                <legend>Fields that may be emptied</legend>
+                <div id="mess-targets"></div>
+              </fieldset>
+            </div>
+          </details>
+          <details class="advanced">
+            <summary>Advanced settings &amp; saved recipes</summary>
+            <div class="settings">
+              <label>Recipe name<input id="recipe-name" type="text" /></label
+              ><label
+                >Random seed<input id="seed" type="number" step="1" /></label
+              ><label
+                >Text batch size<input
+                  id="batch-size"
+                  type="number"
+                  min="1"
+                  max="100" /></label
+              ><label
+                >Unreviewed rules<select id="policy">
+                  <option value="block">Block generation</option>
+                  <option value="skip_inferred">
+                    Skip inferred rules only
+                  </option>
+                </select></label
+              >
+            </div>
+            <div class="recipe-actions">
+              <button id="load-recipe">Load recipe</button
+              ><button id="save-recipe">Export recipe</button
+              ><span id="draft-state">Draft saved locally</span>
+            </div>
+          </details>
+          <div id="review-blockers" role="status"></div>
+          <div class="action-row">
+            <div>
+              <strong id="build-status">Ready to create a larger copy?</strong>
+              <p id="build-hint">
+                We validate new rows before publishing the result.
+              </p>
+            </div>
+            <button id="build-button" class="primary">
+              Create expanded database →
+            </button>
+          </div>
+        </section>
+        <section id="results-view" hidden aria-labelledby="results-title">
+          <div class="eyebrow">STEP 4 OF 4</div>
+          <div id="results-content"></div>
+        </section>
+        <div id="running-panel" hidden role="status" aria-live="polite">
+          <div class="spinner" aria-hidden="true"></div>
+          <div>
+            <h2 id="running-title">Creating your database…</h2>
+            <p id="running-detail">
+              Generating new rows and checking constraints. Larger expansions
+              may take a while.
+            </p>
+            <span id="elapsed"></span>
+          </div>
+        </div>
+      </main>
+    </div>
+    <input id="recipe-file" type="file" accept=".json" hidden />
+  </body>
+</html>

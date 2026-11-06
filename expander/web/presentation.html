@@ -1,0 +1,1673 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>EnvironmentExpander | How it works</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: var(
+          --font-sans,
+          Inter,
+          ui-sans-serif,
+          system-ui,
+          -apple-system,
+          sans-serif
+        );
+        color: var(--foreground, #24312a);
+        --ink: var(--foreground, #24312a);
+        --quiet: var(--muted-foreground, #657267);
+        --green: var(--success, #28634a);
+        --paper: var(--card, #f4f6ef);
+        --line: var(--border, #dbe2d7);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+      }
+      button {
+        font: inherit;
+        cursor: pointer;
+      }
+      button:focus-visible,
+      a:focus-visible,
+      summary:focus-visible {
+        outline: 3px solid var(--green);
+        outline-offset: 4px;
+      }
+      main {
+        max-width: 1440px;
+        margin: 0 auto;
+        overflow-x: clip;
+      }
+      .slide {
+        display: flex;
+        flex-direction: column;
+        gap: 24px;
+        min-height: 660px;
+        padding: 48px 54px 34px;
+        background: var(--paper);
+        border-radius: var(--radius, 12px);
+        animation: enter 0.24s ease-out;
+      }
+      .slide[hidden] {
+        display: none;
+      }
+      .eyebrow,
+      .kicker {
+        font-size: 11px;
+        letter-spacing: 2px;
+        text-transform: uppercase;
+        font-weight: 650;
+        color: var(--green);
+      }
+      .eyebrow {
+        display: flex;
+        justify-content: space-between;
+        gap: 20px;
+      }
+      .eyebrow span:last-child {
+        color: var(--quiet);
+        letter-spacing: 1px;
+        font-weight: 450;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(36px, 6vw, 76px);
+        letter-spacing: -0.055em;
+        line-height: 1.04;
+        font-weight: 550;
+      }
+      h2 {
+        font-size: clamp(28px, 4.8vw, 53px);
+        letter-spacing: -0.045em;
+        line-height: 1.08;
+        font-weight: 550;
+        max-width: 1000px;
+      }
+      h3 {
+        font-size: 20px;
+        font-weight: 550;
+        letter-spacing: -0.5px;
+      }
+      .lead {
+        font-size: clamp(17px, 2.3vw, 24px);
+        line-height: 1.5;
+        color: var(--quiet);
+        max-width: 960px;
+      }
+      p,
+      li {
+        font-size: 18px;
+        line-height: 1.55;
+      }
+      .small {
+        font-size: 13px;
+        color: var(--quiet);
+        line-height: 1.6;
+      }
+      .bottom {
+        margin-top: auto;
+        padding-top: 18px;
+        border-top: 1px solid var(--line);
+        font-size: 14px;
+        color: var(--quiet);
+        line-height: 1.5;
+      }
+      .bottom strong {
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .columns {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 42px;
+      }
+      .columns > div {
+        min-width: 0;
+      }
+      .columns h3 {
+        margin-bottom: 12px;
+      }
+      .rows {
+        display: grid;
+        gap: 0;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 36px 1fr;
+        gap: 14px;
+        padding: 18px 0;
+        border-top: 1px solid var(--line);
+      }
+      .row .number {
+        color: var(--green);
+        font-size: 13px;
+        padding-top: 4px;
+        font-variant-numeric: tabular-nums;
+      }
+      .row p {
+        font-size: 17px;
+        color: var(--quiet);
+      }
+      .row h3 {
+        margin-bottom: 4px;
+      }
+      .flow {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        margin: 25px 0;
+        flex-wrap: wrap;
+      }
+      .flow .step {
+        flex: 1;
+        min-width: 140px;
+        border-top: 2px solid var(--green);
+        padding-top: 16px;
+      }
+      .flow .step span {
+        font-size: 11px;
+        letter-spacing: 1px;
+        color: var(--quiet);
+        display: block;
+        margin-bottom: 10px;
+      }
+      .flow .step p {
+        font-size: 14px;
+        color: var(--quiet);
+        margin-top: 8px;
+      }
+      .arrow {
+        color: var(--quiet);
+        font-size: 24px;
+      }
+      .spectrum {
+        display: grid;
+        grid-template-columns: repeat(8, 1fr);
+        gap: 7px;
+        margin: 26px 0;
+      }
+      .dot {
+        aspect-ratio: 1;
+        border-radius: 3px;
+        background: var(--line);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+        color: var(--quiet);
+      }
+      .dot.generated {
+        background: var(--green);
+        color: var(--success-foreground, #fff);
+      }
+      .dot.missing {
+        background: transparent;
+        border: 2px dashed var(--green);
+        color: var(--green);
+      }
+      code,
+      pre,
+      .mono {
+        font-family: var(
+          --font-mono,
+          ui-monospace,
+          SFMono-Regular,
+          Consolas,
+          monospace
+        );
+      }
+      code {
+        font-size: 0.86em;
+      }
+      pre {
+        font-size: 14px;
+        line-height: 1.6;
+        padding: 20px 22px;
+        background: var(--code-background, #e9eee3);
+        border-radius: 6px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        margin: 0;
+        color: var(--ink);
+      }
+      .code-label {
+        font-size: 11px;
+        letter-spacing: 1px;
+        color: var(--quiet);
+        margin-bottom: 8px;
+      }
+      .accent {
+        color: var(--green);
+      }
+      .rule-table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      .rule-table th {
+        font-size: 11px;
+        letter-spacing: 1px;
+        text-transform: uppercase;
+        text-align: left;
+        color: var(--quiet);
+        font-weight: 500;
+        padding: 0 12px 10px 0;
+      }
+      .rule-table td {
+        border-top: 1px solid var(--line);
+        padding: 13px 12px 13px 0;
+        font-size: 16px;
+        line-height: 1.4;
+      }
+      .rule-table td:first-child {
+        font-weight: 550;
+        white-space: nowrap;
+      }
+      .rule-table td:last-child {
+        color: var(--quiet);
+      }
+      .inline-rule {
+        font-size: clamp(20px, 3vw, 32px);
+        font-family: var(--font-mono, ui-monospace, monospace);
+        padding: 20px 0;
+        border-top: 1px solid var(--line);
+        color: var(--green);
+      }
+      .example {
+        padding: 20px 0;
+        border-top: 1px solid var(--line);
+      }
+      .example p {
+        color: var(--quiet);
+        font-size: 17px;
+        margin-top: 8px;
+      }
+      .pill {
+        display: inline-block;
+        padding: 4px 8px;
+        background: var(--line);
+        border-radius: 4px;
+        font-size: 11px;
+        letter-spacing: 0.6px;
+        color: var(--quiet);
+        margin-bottom: 12px;
+      }
+      .tree {
+        font-size: 15px;
+        line-height: 1.7;
+      }
+      .big-number {
+        font-size: 80px;
+        letter-spacing: -5px;
+        color: var(--green);
+        line-height: 1;
+      }
+      .legend {
+        display: flex;
+        gap: 20px;
+        font-size: 12px;
+        color: var(--quiet);
+      }
+      .key {
+        display: inline-block;
+        width: 12px;
+        height: 12px;
+        background: var(--green);
+        margin-right: 6px;
+        vertical-align: -1px;
+      }
+      .key.seed {
+        background: var(--line);
+      }
+      svg {
+        display: block;
+        width: 100%;
+        max-width: 900px;
+        height: auto;
+        overflow: visible;
+      }
+      .chart-label {
+        font-size: 17px;
+        fill: var(--ink);
+      }
+      .chart-count {
+        font-size: 15px;
+        fill: var(--ink);
+      }
+      .chart-seed {
+        fill: var(--line);
+      }
+      .chart-expanded {
+        fill: var(--green);
+      }
+      .cover-art {
+        display: grid;
+        grid-template-columns: repeat(12, 1fr);
+        gap: 8px;
+        margin: 12px 0;
+        max-width: 850px;
+      }
+      .cover-art i {
+        height: 34px;
+        background: var(--green);
+        border-radius: 2px;
+        opacity: 0.16;
+        animation: grow 0.6s ease-out both;
+      }
+      .cover-art i:nth-child(-n + 3) {
+        opacity: 1;
+      }
+      .cover-art i:nth-child(3n) {
+        animation-delay: 0.06s;
+      }
+      .cover-art i:nth-child(4n) {
+        animation-delay: 0.12s;
+      }
+      .cover-title {
+        margin-top: 30px;
+      }
+      .cover-title .product {
+        display: block;
+        font-size: clamp(26px, 5vw, 60px);
+        letter-spacing: -0.05em;
+        margin-bottom: 18px;
+      }
+      .cover-title .tagline {
+        display: block;
+        color: var(--green);
+      }
+      .chapter-list {
+        display: flex;
+        gap: 24px;
+        flex-wrap: wrap;
+        padding-top: 16px;
+        font-size: 12px;
+        color: var(--quiet);
+      }
+      .chapter-list span {
+        border-top: 1px solid var(--line);
+        padding-top: 12px;
+      }
+      .navigation {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 16px 4px 8px;
+      }
+      .nav-button {
+        border: 1px solid var(--line);
+        background: transparent;
+        color: var(--ink);
+        border-radius: 6px;
+        min-width: 42px;
+        min-height: 40px;
+        padding: 8px 12px;
+        transition: background 0.15s;
+      }
+      .nav-button:hover:not(:disabled) {
+        background: var(--paper);
+      }
+      .nav-button:disabled {
+        opacity: 0.3;
+        cursor: default;
+      }
+      .page-info {
+        font-size: 12px;
+        color: var(--quiet);
+        font-variant-numeric: tabular-nums;
+        min-width: 55px;
+        text-align: center;
+      }
+      .nav-hint {
+        font-size: 11px;
+        color: var(--quiet);
+        margin-left: auto;
+      }
+      .progress {
+        height: 3px;
+        background: var(--line);
+        margin: 8px 0;
+      }
+      .progress span {
+        display: block;
+        height: 3px;
+        background: var(--green);
+        width: 0;
+        transition: width 0.25s;
+      }
+      .nav-left {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .index {
+        border: 0;
+        padding: 0;
+        background: transparent;
+        color: var(--quiet);
+        font-size: 12px;
+        text-align: left;
+      }
+      .index:hover {
+        color: var(--green);
+      }
+      dialog {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 24px;
+        max-width: 600px;
+        width: 90%;
+        background: var(--paper);
+        color: var(--ink);
+      }
+      dialog::backdrop {
+        background: #15281e77;
+      }
+      .index-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 16px;
+      }
+      .index-list {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 4px;
+      }
+      .index-list button {
+        border: 0;
+        border-bottom: 1px solid var(--line);
+        padding: 10px 0;
+        text-align: left;
+        background: transparent;
+        color: var(--ink);
+        font-size: 13px;
+      }
+      .index-list button:hover {
+        color: var(--green);
+      }
+      .index-list span {
+        color: var(--quiet);
+        font-size: 11px;
+        margin-right: 9px;
+      }
+      a {
+        color: var(--green);
+        text-underline-offset: 3px;
+      }
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+      .controls-help {
+        margin: 10px 0;
+        font-size: 12px;
+        color: var(--quiet);
+      }
+      @keyframes enter {
+        from {
+          transform: translateX(10px);
+        }
+        to {
+          transform: translateX(0);
+        }
+      }
+      @keyframes grow {
+        from {
+          transform: scaleY(0.5);
+        }
+      }
+      @media (min-width: 1100px) {
+        .slide {
+          min-height: 730px;
+          padding: 56px 70px 38px;
+          gap: 30px;
+        }
+        .columns {
+          gap: 64px;
+        }
+        .rule-table td {
+          padding: 17px 20px 17px 0;
+        }
+        pre {
+          font-size: 16px;
+        }
+      }
+      @media (max-width: 600px) {
+        .slide {
+          min-height: 650px;
+          padding: 26px 20px;
+          gap: 20px;
+        }
+        .columns {
+          grid-template-columns: 1fr;
+          gap: 24px;
+        }
+        .eyebrow {
+          font-size: 9px;
+          letter-spacing: 1.2px;
+        }
+        .eyebrow span:last-child {
+          letter-spacing: 0;
+        }
+        p,
+        li {
+          font-size: 16px;
+        }
+        .rule-table td {
+          font-size: 13px;
+          padding: 12px 7px 12px 0;
+        }
+        .rule-table td:first-child {
+          white-space: normal;
+        }
+        .rule-table th {
+          font-size: 9px;
+        }
+        .flow {
+          gap: 12px;
+          margin: 8px 0;
+        }
+        .flow .step {
+          min-width: 120px;
+        }
+        .arrow {
+          display: none;
+        }
+        .spectrum {
+          gap: 4px;
+        }
+        .dot {
+          font-size: 10px;
+        }
+        .nav-hint {
+          display: none;
+        }
+        .navigation {
+          gap: 10px;
+        }
+        .navigation .nav-button {
+          font-size: 12px;
+        }
+        .index-list {
+          grid-template-columns: 1fr;
+        }
+        .cover-title {
+          margin-top: 10px;
+        }
+        pre {
+          font-size: 12px;
+          padding: 16px;
+        }
+        .cover-art {
+          gap: 5px;
+        }
+        .cover-art i {
+          height: 22px;
+        }
+        .row {
+          padding: 13px 0;
+          gap: 8px;
+        }
+        .bottom {
+          font-size: 12px;
+        }
+        .chart-label {
+          font-size: 19px;
+        }
+        .chart-count {
+          font-size: 18px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+      @media print {
+        @page {
+          size: landscape;
+          margin: 10mm;
+        }
+        main {
+          max-width: none;
+        }
+        .slide,
+        .slide[hidden] {
+          display: flex !important;
+          min-height: 170mm;
+          break-after: page;
+          page-break-after: always;
+          border-radius: 0;
+          padding: 8mm;
+          animation: none;
+        }
+        .slide:last-of-type {
+          break-after: auto;
+        }
+        .navigation,
+        .progress,
+        dialog {
+          display: none !important;
+        }
+        h1 {
+          font-size: 46px;
+        }
+        h2 {
+          font-size: 34px;
+        }
+        .columns {
+          grid-template-columns: 1fr 1fr;
+        }
+        pre {
+          font-size: 12px;
+        }
+        .eyebrow {
+          font-size: 10px;
+        }
+        .bottom {
+          font-size: 12px;
+        }
+        p,
+        li {
+          font-size: 15px;
+        }
+        a {
+          color: inherit;
+          text-decoration: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main aria-label="EnvironmentExpander presentation">
+      <section class="slide" data-title="EnvironmentExpander">
+        <div class="eyebrow">
+          Project walkthrough <span>November 2026</span>
+        </div>
+        <h1 class="cover-title">
+          <span class="product">EnvironmentExpander</span
+          ><span class="tagline"
+            >Take a small environment.<br />Give it more data.</span
+          >
+        </h1>
+        <p class="lead">
+          A recipe editor and generation pipeline for expanding existing SQLite
+          environments, with executable rules and an audit trail.
+        </p>
+        <div class="cover-art" aria-hidden="true">
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i
+          ><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i
+          ><i></i><i></i><i></i><i></i>
+        </div>
+        <div class="chapter-list">
+          <span>01 / What was built</span><span>02 / How to use it</span
+          ><span>03 / How it works</span><span>04 / Examples &amp; limits</span>
+        </div>
+        <div class="bottom">
+          Use <strong>← →</strong> to move through the deck. Everything in this
+          file works offline.
+        </div>
+      </section>
+
+      <section class="slide" data-title="The scope" hidden>
+        <div class="eyebrow">
+          01 / The scope <span>Start with an existing prototype</span>
+        </div>
+        <h2>
+          Keep the environment.<br /><span class="accent"
+            >Expand its dataset.</span
+          >
+        </h2>
+        <div class="columns">
+          <div>
+            <h3>The handoff</h3>
+            <p class="lead">
+              Xuzhong builds the initial environment: its tools, schema, and
+              domain rules.
+            </p>
+            <p class="small">
+              The expander takes its database, optional API docs, and optional
+              JSON tool definitions.
+            </p>
+          </div>
+          <div>
+            <h3>What this project adds</h3>
+            <p class="lead">
+              A browser recipe editor, a CLI, model recommendations, data
+              generation, and validation.
+            </p>
+            <p class="small">
+              Schema and seed records are preserved. Imported docs and tool
+              definitions are copied unchanged.
+            </p>
+          </div>
+        </div>
+        <div class="bottom">
+          <strong>Current boundary:</strong> it does not create or execute
+          service implementations. A generated package contains data and
+          metadata, not a newly built service.
+        </div>
+      </section>
+
+      <section class="slide" data-title="Use cases" hidden>
+        <div class="eyebrow">
+          02 / Use cases <span>Three useful starting points</span>
+        </div>
+        <h2>Use one prototype<br />in more situations.</h2>
+        <div class="rows">
+          <div class="row">
+            <span class="number">01</span>
+            <div>
+              <h3>Build larger benchmark fixtures</h3>
+              <p>
+                Grow a tiny rental database into more vehicles and bookings
+                while preserving the seed task's records.
+              </p>
+            </div>
+          </div>
+          <div class="row">
+            <span class="number">02</span>
+            <div>
+              <h3>Exercise domain constraints</h3>
+              <p>
+                Generate workshop registrations and verify that active seat
+                allocations stay within capacity.
+              </p>
+            </div>
+          </div>
+          <div class="row">
+            <span class="number">03</span>
+            <div>
+              <h3>Create controlled missing-data scenarios</h3>
+              <p>
+                Produce clean and messy copies, then use an external agent or
+                test harness to evaluate how it handles missing descriptions.
+              </p>
+            </div>
+          </div>
+        </div>
+        <div class="bottom">
+          These are <strong>data fixtures</strong>. Measuring agent success or
+          tool behavior happens in your evaluation harness.
+        </div>
+      </section>
+
+      <section class="slide" data-title="The workflow" hidden>
+        <div class="eyebrow">
+          03 / The workflow <span>One saved recipe drives the build</span>
+        </div>
+        <h2>Import. Review. Generate.<br />Inspect the result.</h2>
+        <div class="flow">
+          <div class="step">
+            <span>01</span>
+            <h3>Import</h3>
+            <p>SQLite snapshot<br />Optional docs &amp; tools</p>
+          </div>
+          <span class="arrow">→</span>
+          <div class="step">
+            <span>02</span>
+            <h3>Configure</h3>
+            <p>Targets, generators,<br />rules &amp; evidence</p>
+          </div>
+          <span class="arrow">→</span>
+          <div class="step">
+            <span>03</span>
+            <h3>Generate</h3>
+            <p>Clean data first<br />Optional mess second</p>
+          </div>
+          <span class="arrow">→</span>
+          <div class="step">
+            <span>04</span>
+            <h3>Export</h3>
+            <p>Databases, recipe,<br />audit &amp; manifest</p>
+          </div>
+        </div>
+        <p class="lead">
+          Start with a schema-derived recipe, or ask Grok to suggest one. Review
+          the suggestions before running the build.
+        </p>
+        <div class="bottom">
+          The same versioned JSON recipe works in the browser and the CLI.
+        </div>
+      </section>
+
+      <section class="slide" data-title="Using the browser" hidden>
+        <div class="eyebrow">
+          04 / Using the browser
+          <span>No model needed for the built-in demo</span>
+        </div>
+        <h2>Your first build<br />takes a few clicks.</h2>
+        <div class="rows">
+          <div class="row">
+            <span class="number">01</span>
+            <div>
+              <h3>Open the workbench</h3>
+              <p>
+                On the current LAN:
+                <a
+                  href="http://192.168.1.75:8765/"
+                  target="_blank"
+                  rel="noopener"
+                  >192.168.1.75:8765</a
+                >. Choose “Try the example”.
+              </p>
+            </div>
+          </div>
+          <div class="row">
+            <span class="number">02</span>
+            <div>
+              <h3>Set the recipe</h3>
+              <p>
+                Choose tables and rows to add, then click “Review expansion”.
+                Open “Customize fields” only if you want different generators.
+                Additional rules and AI suggestions are optional.
+              </p>
+            </div>
+          </div>
+          <div class="row">
+            <span class="number">03</span>
+            <div>
+              <h3>Generate and inspect</h3>
+              <p>
+                Click “Create expanded database”. Open Results, review the
+                audit, and download the ZIP or individual databases.
+              </p>
+            </div>
+          </div>
+        </div>
+        <div class="bottom">
+          For your own data, choose a SQLite file and click
+          <strong>Read database</strong>. Upload a standalone snapshot, up to 20
+          MB. Checkpoint WAL databases before exporting.
+        </div>
+      </section>
+
+      <section class="slide" data-title="The recipe" hidden>
+        <div class="eyebrow">
+          05 / The recipe
+          <span>Validation rules and generation settings are separate</span>
+        </div>
+        <h2>A recipe says what to add<br />and what must remain true.</h2>
+        <div class="columns">
+          <div>
+            <div class="code-label">An entity entry inside recipe.entities</div>
+            <pre>
+{
+  "table": "vehicles",
+  "target_count": 50,
+  "generators": {
+    "id": {"kind": "sequence"},
+    "name": {
+      "kind": "sequence",
+      "prefix": "Rental vehicle "
+    },
+    "daily_rate": {
+      "kind": "number",
+      "min": 60, "max": 250
+    }
+  }
+}</pre
+            >
+          </div>
+          <div>
+            <h3>Generation settings</h3>
+            <p>
+              How many records to produce and how values are sampled. The price
+              range here controls new records.
+            </p>
+            <div class="example">
+              <h3>Hard rules</h3>
+              <p>
+                A positive-rate rule can still allow existing records outside
+                the generator's range.
+              </p>
+            </div>
+            <p class="small">
+              This is an excerpt. A full recipe includes every table and one
+              generator for every writable field, plus seed, backend, and rule
+              settings.
+            </p>
+          </div>
+        </div>
+        <div class="bottom">
+          <strong>Target count means final table size</strong>, including the
+          seed rows. It is not the number of rows to add.
+        </div>
+      </section>
+
+      <section class="slide" data-title="Six rule templates" hidden>
+        <div class="eyebrow">
+          06 / Rules &amp; invariants
+          <span>Dropdown → parameters → executable check</span>
+        </div>
+        <h2>Six predefined templates.</h2>
+        <table class="rule-table">
+          <thead>
+            <tr>
+              <th>Template</th>
+              <th>Example</th>
+              <th>Checked by</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Value range</td>
+              <td>Daily rate ≥ 0.01</td>
+              <td>SQL validator</td>
+            </tr>
+            <tr>
+              <td>Allowed values</td>
+              <td>Status is confirmed or cancelled</td>
+              <td>SQL validator</td>
+            </tr>
+            <tr>
+              <td>Relationship</td>
+              <td>Booking references an existing vehicle</td>
+              <td>SQL validator</td>
+            </tr>
+            <tr>
+              <td>Field ordering</td>
+              <td>End date is after start date</td>
+              <td>SQL validator</td>
+            </tr>
+            <tr>
+              <td>Capacity</td>
+              <td>Active allocations ≤ resource capacity</td>
+              <td>SQL validator</td>
+            </tr>
+            <tr>
+              <td>Plausibility review</td>
+              <td>Descriptions are consistent with the data</td>
+              <td>Model review of a sample</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="bottom">
+          Existing SQLite constraints stay enforced even if there is no matching
+          editable rule row. The model configures known checks; it does not
+          write executable SQL.
+        </div>
+      </section>
+
+      <section class="slide" data-title="Where Grok fits" hidden>
+        <div class="eyebrow">
+          07 / Recommendations <span>Grok is the default backend</span>
+        </div>
+        <h2>
+          The model proposes.<br /><span class="accent"
+            >You choose the recipe.</span
+          >
+        </h2>
+        <div class="columns">
+          <div>
+            <h3>What the model sees</h3>
+            <p>
+              Schema, sample rows, supplied docs, tool definitions, and the
+              supported recipe schema.
+            </p>
+            <div class="example">
+              <h3>What it returns</h3>
+              <p>
+                Structured JSON with generators, template selections, parameter
+                values, evidence, and unconfirmed rules.
+              </p>
+            </div>
+          </div>
+          <div>
+            <h3>What happens before generation</h3>
+            <p>
+              Review the recommendations and mark rules ready to use. Editing a
+              rule clears its reviewed state.
+            </p>
+            <div class="example">
+              <h3>Explicit policy for uncertain rules</h3>
+              <p>
+                “Block generation” is the default. “Skip inferred rules only”
+                records skipped IDs in the report.
+              </p>
+            </div>
+          </div>
+        </div>
+        <div class="bottom">
+          Grok and Claude have separate CLI adapters. The selected backend is
+          saved in the recipe. There is
+          <strong>no automatic provider fallback</strong>; Codex is not
+          implemented.
+        </div>
+      </section>
+
+      <section class="slide" data-title="How values are generated" hidden>
+        <div class="eyebrow">
+          08 / Under the hood
+          <span>Python for structured values; the model for new text</span>
+        </div>
+        <h2>Generate the row's structure.<br />Then write text in context.</h2>
+        <div class="columns">
+          <div>
+            <div class="pill">SEEDED PYTHON</div>
+            <pre>
+id          → sequence
+category    → choice from an enum
+daily_rate  → bounded random number
+vehicle_id  → existing reference
+start_date  → date range</pre
+            >
+            <p class="small">
+              Also available: integer, sample, and text-prefix sequence
+              generators.
+            </p>
+          </div>
+          <div>
+            <div class="pill">ROW-AWARE TEXT BATCH</div>
+            <pre>
+Candidate context:
+  category: "van"
+  daily_rate: 190
+  name: "Rental vehicle 4"
+
+Grok writes a description
+using these actual field values.</pre
+            >
+          </div>
+        </div>
+        <p class="lead">
+          Text comes back in candidate order. Each field also receives text
+          already generated earlier in that batch.
+        </p>
+        <div class="bottom">
+          Programmatic randomness is seeded. Fresh model output can vary;
+          requests and responses are logged, but not yet cached for replay.
+        </div>
+      </section>
+
+      <section class="slide" data-title="The validation loop" hidden>
+        <div class="eyebrow">
+          09 / Under the hood
+          <span>Rejected records never become accepted data</span>
+        </div>
+        <h2>Every candidate has to pass.</h2>
+        <div class="columns">
+          <div>
+            <pre>
+Inspect the imported database
+Audit seed against chosen rules
+Order tables by dependencies
+
+For each candidate:
+  SAVEPOINT
+  INSERT
+  Run hard checks
+  Pass → accept
+  Fail → ROLLBACK and retry
+
+Run final database audit</pre
+            >
+          </div>
+          <div>
+            <h3>Checks before publishing</h3>
+            <div class="example">
+              <p>
+                SQLite constraints, additional hard rules, foreign-key
+                integrity, and database integrity.
+              </p>
+            </div>
+            <div class="example">
+              <p>
+                Original records still exist unchanged. Actual final counts
+                match the requested targets.
+              </p>
+            </div>
+            <div class="example">
+              <p>
+                Trigger side effects cannot silently alter seed records or the
+                declared mess manifest.
+              </p>
+            </div>
+          </div>
+        </div>
+        <div class="bottom">
+          Retries are bounded. If the selected generators cannot satisfy the
+          rules, the build fails and publishes <strong>no package</strong>.
+        </div>
+      </section>
+
+      <section class="slide" data-title="Live Grok example" hidden>
+        <div class="eyebrow">
+          10 / A real build <span>Recorded Grok test · November 5, 2026</span>
+        </div>
+        <h2>Small input.<br />More vehicles and bookings.</h2>
+        <div class="legend">
+          <span><i class="key seed"></i>Seed records</span
+          ><span><i class="key"></i>Final records</span>
+        </div>
+        <svg
+          viewBox="0 0 800 205"
+          role="img"
+          aria-labelledby="chart-title chart-desc"
+        >
+          <title id="chart-title">Recorded rental database expansion</title>
+          <desc id="chart-desc">
+            Vehicles grew from 3 to 12. Bookings grew from 1 to 24. Expanded
+            bars include the original records.
+          </desc>
+          <text class="chart-label" x="0" y="37">Vehicles</text>
+          <rect
+            class="chart-seed"
+            x="140"
+            y="14"
+            width="67.5"
+            height="17"
+            rx="2"
+          />
+          <text class="chart-count" x="217" y="28">3</text>
+          <rect
+            class="chart-expanded"
+            x="140"
+            y="40"
+            width="270"
+            height="24"
+            rx="2"
+          />
+          <text class="chart-count" x="420" y="59">12</text>
+          <text class="chart-label" x="0" y="132">Bookings</text>
+          <rect
+            class="chart-seed"
+            x="140"
+            y="109"
+            width="22.5"
+            height="17"
+            rx="2"
+          />
+          <text class="chart-count" x="172" y="123">1</text>
+          <rect
+            class="chart-expanded"
+            x="140"
+            y="135"
+            width="540"
+            height="24"
+            rx="2"
+          />
+          <text class="chart-count" x="690" y="154">24</text>
+        </svg>
+        <p class="lead">
+          All selected hard checks passed. Sixteen booking candidates were
+          rejected for inconsistent dates.
+        </p>
+        <div class="bottom">
+          One inferred booking-span rule was explicitly skipped. Semantic review
+          also returned advisory findings, including overly literal wording
+          complaints. Those are retained in the report, not treated as proven
+          defects.
+        </div>
+      </section>
+
+      <section class="slide" data-title="Capacity example" hidden>
+        <div class="eyebrow">
+          11 / Another use case <span>Workshop registrations</span>
+        </div>
+        <h2>“Don't allocate<br />more seats than exist.”</h2>
+        <div class="inline-rule">sum(active allocations) ≤ capacity</div>
+        <div class="columns">
+          <div>
+            <h3>Configure the capacity template</h3>
+            <p>
+              <code>allocations.resource_id</code> groups bookings.<br /><code
+                >allocations.amount</code
+              >
+              counts seats.<br /><code>resources.capacity</code> sets the limit.
+            </p>
+            <p class="small">
+              Filter status to <code>active</code>. Cancelled allocations do not
+              consume capacity.
+            </p>
+          </div>
+          <div>
+            <div class="code-label">Run the packaged example</div>
+            <pre>
+expander example capacity runs/workshop
+
+expander build runs/workshop \
+  runs/workshop/recipe.json \
+  --no-model</pre
+            >
+            <p class="small">
+              The recorded example passes its capacity, foreign-key, and
+              integrity checks.
+            </p>
+          </div>
+        </div>
+        <div class="bottom">
+          This template checks grouped totals.
+          <strong>Time-window overlap is not implemented.</strong> Reservations
+          with dates need a more specific future validator.
+        </div>
+      </section>
+
+      <section class="slide" data-title="Controlled mess" hidden>
+        <div class="eyebrow">
+          12 / Controlled imperfections
+          <span>A separate step after the clean audit</span>
+        </div>
+        <h2>Break one known value.<br />Keep an exact record.</h2>
+        <div
+          class="spectrum"
+          role="img"
+          aria-label="Eight vehicle records: three seed records, five generated records, with one generated description removed"
+        >
+          <span class="dot">1</span><span class="dot">2</span
+          ><span class="dot">3</span><span class="dot generated">4</span
+          ><span class="dot generated">5</span><span class="dot missing">6</span
+          ><span class="dot generated">7</span
+          ><span class="dot generated">8</span>
+        </div>
+        <div class="columns">
+          <div>
+            <h3>The Grok text example</h3>
+            <p>
+              Five new vehicles have generated descriptions. A 20% mess rate
+              removes one eligible new description.
+            </p>
+            <p class="small">
+              The illustration shows the operation; the actual selected record
+              is recorded in the manifest.
+            </p>
+          </div>
+          <div>
+            <pre>
+{
+  "table": "vehicles",
+  "key_field": "id",
+  "key": 6,
+  "field": "description",
+  "before": "A rental listing...",
+  "after": null
+}</pre
+            >
+            <p class="small">
+              Illustrative manifest entry, not a quote from the recorded run.
+            </p>
+          </div>
+        </div>
+        <div class="bottom">
+          Current support: <strong>missing nullable text only</strong>, on
+          generated rows with single-column primary keys. Seed rows stay intact;
+          schema constraints are never disabled.
+        </div>
+      </section>
+
+      <section class="slide" data-title="Run it from the CLI" hidden>
+        <div class="eyebrow">
+          13 / Headless use <span>The same workflow without the browser</span>
+        </div>
+        <h2>Save the recipe.<br />Run it from the command line.</h2>
+        <pre>
+# No model needed: generate a ready-to-run fixture
+expander example car-rental runs/rental
+expander build runs/rental runs/rental/recipe.json --no-model
+
+# Your own prototype: snapshot and recommend
+expander import prototype.sqlite runs/my-prototype \
+  --docs api.md --tools tools.json
+expander recommend runs/my-prototype runs/suggested.json --backend grok
+
+# Review generators and rules; set confirmed=true for reviewed rules
+expander build runs/my-prototype runs/suggested.json</pre
+        >
+        <div class="bottom">
+          For live text and semantic review:
+          <code>expander example grok-text runs/text-example</code>, then build
+          with that directory's <code>recipe.json</code>. Grok must be installed
+          and signed in on the server.
+        </div>
+      </section>
+
+      <section class="slide" data-title="The exported package" hidden>
+        <div class="eyebrow">
+          14 / Outputs
+          <span>Inspect individual artifacts or download one ZIP</span>
+        </div>
+        <h2>Data, settings,<br />and the evidence behind them.</h2>
+        <div class="columns">
+          <div>
+            <pre class="tree">
+environment.zip
+├── clean.sqlite
+├── messy.sqlite
+├── recipe.json
+├── report.json
+├── mess_manifest.json
+├── manifest.json
+├── docs.md
+├── tools.json
+└── calls.jsonl  (if models ran)</pre
+            >
+          </div>
+          <div>
+            <h3>What the report explains</h3>
+            <div class="example">
+              <p>
+                Accepted and rejected candidates, hard-rule outcomes, integrity
+                checks, semantic review, and skipped rules.
+              </p>
+            </div>
+            <h3>What the manifests explain</h3>
+            <div class="example">
+              <p>
+                Input and artifact hashes, the recipe used, and every deliberate
+                before/after data change.
+              </p>
+            </div>
+            <p class="small">
+              Local API jobs run in background threads. Job status is not
+              durable across server restarts.
+            </p>
+          </div>
+        </div>
+        <div class="bottom">
+          Use the expanded database with your existing service or harness. The
+          expander does not package or rewrite that service's code.
+        </div>
+      </section>
+
+      <section class="slide" data-title="What passing means" hidden>
+        <div class="eyebrow">
+          15 / Reading the results <span>Keep the guarantees precise</span>
+        </div>
+        <h2>
+          Hard checks give guarantees.<br />Model reviews give suggestions.
+        </h2>
+        <div class="columns">
+          <div>
+            <div class="pill">VERIFIED BY THE PIPELINE</div>
+            <h3>Selected rules pass</h3>
+            <p>
+              Clean database constraints and hard checks pass. Seed records
+              survive unchanged. Declared mess matches the resulting data
+              changes.
+            </p>
+            <div class="example">
+              <p>
+                The regression suite covers real database uploads, downloads,
+                browser navigation, and LAN-origin checks.
+              </p>
+            </div>
+          </div>
+          <div>
+            <div class="pill">STILL NEEDS JUDGMENT OR MORE WORK</div>
+            <h3>Realism and service behavior</h3>
+            <p>
+              Semantic review samples at most 30 rows per rule. It can be wrong
+              or overly literal. Service behavior is not tested.
+            </p>
+            <div class="example">
+              <p>
+                Cyclic dependencies and temporal capacity need more work.
+                Structured-field correlations can exhaust retries. Fresh model
+                calls are not cached.
+              </p>
+            </div>
+          </div>
+        </div>
+        <div class="bottom">
+          <strong
+            >A successful package is not proof that every record is realistic or
+            every tool works.</strong
+          >
+          Review the actual checks and findings.
+        </div>
+      </section>
+
+      <section class="slide" data-title="Try it" hidden>
+        <div class="eyebrow">
+          16 / Start here
+          <span>One prototype, one recipe, one audited expansion</span>
+        </div>
+        <h2>Start with the rental demo.<br />Then bring a real prototype.</h2>
+        <div class="rows">
+          <div class="row">
+            <span class="number">01</span>
+            <div>
+              <h3>Open the workbench</h3>
+              <p>
+                <a
+                  href="http://192.168.1.75:8765/"
+                  target="_blank"
+                  rel="noopener"
+                  >http://192.168.1.75:8765</a
+                >
+                on the current network.
+              </p>
+            </div>
+          </div>
+          <div class="row">
+            <span class="number">02</span>
+            <div>
+              <h3>Try a clean build, then change one setting</h3>
+              <p>
+                Use the rental fixture. Change the target count or a
+                distribution, and inspect the audit.
+              </p>
+            </div>
+          </div>
+          <div class="row">
+            <span class="number">03</span>
+            <div>
+              <h3>Check the examples and source</h3>
+              <p>
+                <a
+                  href="https://github.com/maokner/environmentexpander/tree/main/examples/scaling"
+                  target="_blank"
+                  rel="noopener"
+                  >Example recipes and recorded reports ↗</a
+                ><br /><a
+                  href="https://github.com/maokner/environmentexpander"
+                  target="_blank"
+                  rel="noopener"
+                  >Repository and setup instructions ↗</a
+                >
+              </p>
+            </div>
+          </div>
+        </div>
+        <div class="bottom">
+          For another host: run
+          <code>expander serve --host YOUR_LAN_IP --backend grok</code>. The
+          default localhost address is only reachable on the machine running the
+          app.
+        </div>
+      </section>
+
+      <div
+        class="progress"
+        role="progressbar"
+        aria-label="Deck progress"
+        aria-valuemin="1"
+        aria-valuemax="17"
+        aria-valuenow="1"
+      >
+        <span></span>
+      </div>
+      <nav class="navigation" aria-label="Slide navigation">
+        <div class="nav-left">
+          <button class="nav-button" id="previous" aria-label="Previous slide">
+            ←</button
+          ><span
+            class="page-info"
+            id="page-info"
+            role="status"
+            aria-live="polite"
+          ></span
+          ><button class="nav-button" id="next" aria-label="Next slide">
+            →
+          </button>
+        </div>
+        <button class="index" id="open-index" aria-haspopup="dialog">
+          All slides</button
+        ><span class="nav-hint">← → Navigate · Home / End · F Fullscreen</span
+        ><button class="nav-button" id="print">Print / PDF</button>
+      </nav>
+      <dialog id="slide-index" aria-labelledby="index-title">
+        <div class="index-head">
+          <h3 id="index-title">Jump to a slide</h3>
+          <button
+            class="nav-button"
+            id="close-index"
+            aria-label="Close slide index"
+          >
+            ×
+          </button>
+        </div>
+        <div class="index-list"></div>
+        <p class="controls-help">
+          Left / right arrows, Page Up / Down, or Space to advance.
+        </p>
+      </dialog>
+    </main>
+    <script>
+      (() => {
+        const slides = [...document.querySelectorAll(".slide")];
+        const previous = document.querySelector("#previous"),
+          next = document.querySelector("#next");
+        const dialog = document.querySelector("#slide-index");
+        let current = 0,
+          touchStart = null;
+        function hashIndex() {
+          const match = location.hash.match(/^#(?:slide-)?(\d+)$/);
+          return match ? Number(match[1]) - 1 : 0;
+        }
+        function show(index, updateHash = true) {
+          current = Math.max(
+            0,
+            Math.min(slides.length - 1, Number.isFinite(index) ? index : 0),
+          );
+          slides.forEach((slide, i) => {
+            slide.hidden = i !== current;
+            slide.setAttribute(
+              "aria-label",
+              `${i + 1} of ${slides.length}: ${slide.dataset.title}`,
+            );
+          });
+          previous.disabled = current === 0;
+          next.disabled = current === slides.length - 1;
+          document.querySelector("#page-info").textContent =
+            `${String(current + 1).padStart(2, "0")} / ${slides.length}`;
+          const progress = document.querySelector(".progress");
+          progress.setAttribute("aria-valuemax", slides.length);
+          progress.setAttribute("aria-valuenow", current + 1);
+          progress.querySelector("span").style.width =
+            `${((current + 1) / slides.length) * 100}%`;
+          document.title = `${slides[current].dataset.title} | EnvironmentExpander`;
+          if (updateHash) {
+            try {
+              history.replaceState(null, "", `#slide-${current + 1}`);
+            } catch {}
+          }
+        }
+        previous.onclick = () => show(current - 1);
+        next.onclick = () => show(current + 1);
+        document.querySelector("#print").onclick = () => window.print();
+        document.querySelector("#open-index").onclick = () =>
+          dialog.showModal();
+        document.querySelector("#close-index").onclick = () => dialog.close();
+        const list = dialog.querySelector(".index-list");
+        slides.forEach((slide, index) => {
+          const button = document.createElement("button");
+          const number = document.createElement("span");
+          number.textContent = String(index + 1).padStart(2, "0");
+          button.append(number, document.createTextNode(slide.dataset.title));
+          button.onclick = () => {
+            show(index);
+            dialog.close();
+          };
+          list.append(button);
+        });
+        document.addEventListener("keydown", (event) => {
+          if (
+            dialog.open ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.altKey ||
+            event.target.closest(
+              'input,textarea,select,[contenteditable="true"]',
+            )
+          )
+            return;
+          if (
+            ["ArrowRight", "PageDown"].includes(event.key) ||
+            (event.key === " " && !event.target.closest("button,a"))
+          ) {
+            event.preventDefault();
+            show(current + (event.shiftKey ? -1 : 1));
+          }
+          if (["ArrowLeft", "PageUp"].includes(event.key)) {
+            event.preventDefault();
+            show(current - 1);
+          }
+          if (event.key === "Home") {
+            event.preventDefault();
+            show(0);
+          }
+          if (event.key === "End") {
+            event.preventDefault();
+            show(slides.length - 1);
+          }
+          if (
+            event.key.toLowerCase() === "f" &&
+            document.documentElement.requestFullscreen
+          ) {
+            event.preventDefault();
+            const request = document.fullscreenElement
+              ? document.exitFullscreen()
+              : document.documentElement.requestFullscreen();
+            request.catch(() => {});
+          }
+        });
+        document.addEventListener(
+          "touchstart",
+          (event) => {
+            if (event.target.closest("button,a,dialog,pre")) return;
+            touchStart = {
+              x: event.changedTouches[0].clientX,
+              y: event.changedTouches[0].clientY,
+            };
+          },
+          { passive: true },
+        );
+        document.addEventListener(
+          "touchend",
+          (event) => {
+            if (!touchStart) return;
+            const dx = event.changedTouches[0].clientX - touchStart.x,
+              dy = event.changedTouches[0].clientY - touchStart.y;
+            touchStart = null;
+            if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5)
+              show(current + (dx < 0 ? 1 : -1));
+          },
+          { passive: true },
+        );
+        window.addEventListener("hashchange", () => show(hashIndex(), false));
+        show(hashIndex(), false);
+      })();
+    </script>
+  </body>
+</html>

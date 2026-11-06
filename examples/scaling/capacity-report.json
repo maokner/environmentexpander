@@ -1,0 +1,56 @@
+{
+  "status": "complete",
+  "tables": [
+    {
+      "table": "resources",
+      "before": 2,
+      "after": 5,
+      "accepted": 3,
+      "rejected": 0
+    },
+    {
+      "table": "allocations",
+      "before": 2,
+      "after": 30,
+      "accepted": 28,
+      "rejected": 0
+    }
+  ],
+  "clean_audit": {
+    "checks": [
+      {
+        "id": "seat-capacity",
+        "template": "capacity",
+        "violations": 0,
+        "status": "checked"
+      }
+    ],
+    "foreign_key_violations": [],
+    "integrity": [
+      "ok"
+    ],
+    "hard_pass": true
+  },
+  "messy_audit": {
+    "checks": [
+      {
+        "id": "seat-capacity",
+        "template": "capacity",
+        "violations": 0,
+        "status": "checked"
+      }
+    ],
+    "foreign_key_violations": [],
+    "integrity": [
+      "ok"
+    ],
+    "hard_pass": true
+  },
+  "skipped_rules": [],
+  "semantic_reviews": [],
+  "limitations": [
+    "Tool implementations are not executed; tool behavior tests require a harness adapter.",
+    "Semantic review covers at most 30 rows per rule.",
+    "Mess is limited to nullable, unconstrained text fields and only generated records."
+  ]
+}

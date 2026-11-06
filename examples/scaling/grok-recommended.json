@@ -1,0 +1,153 @@
+{
+  "name": "Fleet booking expansion",
+  "entities": [
+    {
+      "table": "vehicles",
+      "target_count": 12,
+      "generators": {
+        "id": {
+          "kind": "sequence"
+        },
+        "name": {
+          "kind": "text",
+          "guidance": "Unique real-world vehicle model name, distinct from Honda Odyssey, Toyota Corolla, and Toyota RAV4."
+        },
+        "category": {
+          "kind": "choice",
+          "values": [
+            "compact",
+            "van",
+            "suv"
+          ]
+        },
+        "daily_rate": {
+          "kind": "number",
+          "min": 45.0,
+          "max": 350.0,
+          "guidance": "Positive daily rental rate in USD. Compacts are usually cheaper than SUVs, and SUVs are usually cheaper than vans. Do not treat sample rates as hard limits."
+        },
+        "description": {
+          "kind": "text",
+          "guidance": "One or two sentences describing seating and cargo in a way that matches the vehicle category."
+        }
+      }
+    },
+    {
+      "table": "bookings",
+      "target_count": 24,
+      "generators": {
+        "id": {
+          "kind": "sequence"
+        },
+        "vehicle_id": {
+          "kind": "reference",
+          "target_table": "vehicles",
+          "target_field": "id"
+        },
+        "start_date": {
+          "kind": "date",
+          "guidance": "Rental start date.",
+          "start": "2026-11-01",
+          "days": 180
+        },
+        "end_date": {
+          "kind": "date",
+          "guidance": "Rental end date strictly after start_date, typically a few days later.",
+          "start": "2026-11-02",
+          "days": 190
+        },
+        "status": {
+          "kind": "choice",
+          "values": [
+            "confirmed",
+            "cancelled"
+          ]
+        }
+      }
+    }
+  ],
+  "rules": [
+    {
+      "id": "fk-bookings-0",
+      "template": "relationship",
+      "table": "bookings",
+      "field": "vehicle_id",
+      "target_table": "vehicles",
+      "target_field": "id",
+      "source": "schema",
+      "evidence": "SQLite foreign key",
+      "confirmed": true
+    },
+    {
+      "id": "fk-bookings-vehicle",
+      "template": "relationship",
+      "table": "bookings",
+      "field": "vehicle_id",
+      "target_table": "vehicles",
+      "target_field": "id",
+      "source": "inferred",
+      "evidence": "SQLite foreign key bookings.vehicle_id REFERENCES vehicles(id); docs: Bookings reference existing vehicles."
+    },
+    {
+      "id": "doc-vehicle-category",
+      "template": "allowed_values",
+      "table": "vehicles",
+      "field": "category",
+      "values": [
+        "compact",
+        "van",
+        "suv"
+      ],
+      "source": "documented",
+      "evidence": "Docs: Categories are compact, van, suv. Schema CHECK(category IN ('compact','van','suv')) is enforced separately."
+    },
+    {
+      "id": "doc-booking-status",
+      "template": "allowed_values",
+      "table": "bookings",
+      "field": "status",
+      "values": [
+        "confirmed",
+        "cancelled"
+      ],
+      "source": "documented",
+      "evidence": "Schema CHECK(status IN ('confirmed','cancelled')) is present in CREATE TABLE bookings. Not restated as a separate prose rule beyond the schema SQL in the input."
+    },
+    {
+      "id": "doc-daily-rate-positive",
+      "template": "range",
+      "table": "vehicles",
+      "field": "daily_rate",
+      "min": 0.01,
+      "source": "documented",
+      "evidence": "Docs: Vehicles have positive daily rates. Schema CHECK(daily_rate > 0). Sample rates 85, 125, and 190 are not used as bounds."
+    },
+    {
+      "id": "doc-booking-date-order",
+      "template": "field_order",
+      "table": "bookings",
+      "field": "end_date",
+      "other": "start_date",
+      "operator": ">",
+      "source": "documented",
+      "evidence": "Docs: Booking end_date must follow start_date. Schema CHECK(end_date > start_date)."
+    },
+    {
+      "id": "plaus-vehicle-description",
+      "template": "plausibility",
+      "table": "vehicles",
+      "field": "description",
+      "guidance": "Each description should match its category: compact cars suit city trips and smaller cabins, vans emphasize passenger seats and luggage room, SUVs emphasize cargo space and a mid-size cabin. Names should be distinct real vehicle model names.",
+      "source": "documented",
+      "evidence": "Docs: Descriptions should be plausible for the category."
+    },
+    {
+      "id": "plaus-booking-span",
+      "template": "plausibility",
+      "table": "bookings",
+      "guidance": "Booking spans should be short rental periods of about 1 to 14 days. Confirmed bookings for the same vehicle should not overlap. Cancelled bookings may overlap. Preserve the existing seed booking and vehicle rows unchanged.",
+      "source": "inferred",
+      "evidence": "Single sample booking is 2026-11-10 to 2026-11-12 and is not used as a hard date bound. No capacity or overlap constraint is declared in the schema or docs."
+    }
+  ]
+}
