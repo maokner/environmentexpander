@@ -7,7 +7,7 @@ The local workbench can recommend settings through Grok or Claude Code, generate
 
 ## Presentation
 
-Open [the standalone HTML deck](expander/web/presentation.html) directly in a browser, or visit <http://192.168.1.75:8765/presentation.html> on the current LAN.
+Open [the standalone HTML deck](expander/web/presentation.html) directly in a browser, or visit <http://192.168.1.75:8766/presentation.html> on the current LAN.
 Use left and right arrows to navigate its 17 slides.
 It includes use cases, browser and CLI walkthroughs, real Grok examples, the generation pipeline, and current limits.
 The file has no external dependencies and also supports slide selection, touch swipes, fullscreen with F, and Print / PDF.
@@ -58,6 +58,15 @@ Random seeds, batch sizes, rule policy, and recipe import/export are under **Adv
 Drafts, completed results, and active job references are restored after a page refresh while their server artifacts remain available.
 
 ## Headless use
+
+The first real benchmark case is available at <http://192.168.1.75:8766/benchmark.html> on the LAN, or <http://localhost:8766/benchmark.html> on the server.
+See [the benchmark case report](docs/benchmark-case.md) for source provenance, measured results, limitations, and reproduction commands.
+The current site serves generator v2, with the previous snapshot retained for comparison.
+
+For the fixed car-rental PTC demonstration, see [the demo runbook](docs/ptc-demo.md).
+Start `.venv/bin/expander serve --port 8766 --ptc-run runs/ptc-live` and open <http://localhost:8766/ptc.html> for the interactive demo.
+Run `.venv/bin/expander ptc-demo runs/my-ptc-demo --backend grok` to create a dataset, execute six model-written tool programs, and export checked trajectory candidates.
+Use `--scripted` for a labeled reference run without model calls, or `--replay runs/ptc-live` to execute the saved live programs again.
 
 ```sh
 expander import prototype.sqlite runs/my-prototype --docs api.md --tools tools.json

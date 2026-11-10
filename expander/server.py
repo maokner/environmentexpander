@@ -38,7 +38,9 @@ class BuildRequest(Model):
     allow_model: bool = True
 
 
-def create_app(root=Path("runs/workbench"), allowed_hosts=(), backend="grok"):
+def create_app(
+    root=Path("runs/workbench"), allowed_hosts=(), backend="grok", ptc_run=None, benchmark_run=None
+):
     if backend not in {"grok", "claude"}:
         raise ValueError("Unsupported model backend")
     trusted_hosts = {"localhost", "127.0.0.1", "testserver", *allowed_hosts}
@@ -223,5 +225,10 @@ def create_app(root=Path("runs/workbench"), allowed_hosts=(), backend="grok"):
             raise HTTPException(404, "Output not complete")
         return FileResponse(path, filename=filename)
 
+    from .benchmark_web import benchmark_router
+    from .ptc.web import demo_router
+
+    app.include_router(demo_router(ptc_run or Path("runs/ptc-live"), root / "ptc-runs"))
+    app.include_router(benchmark_router(benchmark_run or Path("runs/benchmark-retail-114")))
     app.mount("/", StaticFiles(directory=Path(__file__).parent / "web", html=True), name="web")
     return app

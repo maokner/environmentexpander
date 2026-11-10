@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>τ-bench · Case 114</title>
+    <link rel="icon" href="/ptc-icon.svg" />
+    <link rel="stylesheet" href="/ptc.css" />
+    <link rel="stylesheet" href="/benchmark.css" />
+    <script src="/benchmark.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/benchmark.html"
+        ><span class="mark">e.</span> EnvironmentExpander
+        <span class="slash">/</span> <span>Case analysis</span></a
+      ><a class="workbench" href="/ptc.html">Rental demo ↗</a>
+    </header>
+    <main>
+      <section class="case-heading">
+        <p class="eyebrow">τ-BENCH · RETAIL · TEST CASE 114</p>
+        <h1>Cancel all pending orders.</h1>
+        <p class="lead">
+          An original benchmark task, before and after expanding its
+          environment.
+        </p>
+        <div class="scope">
+          1 unique task <span>·</span> 2 environment conditions <span>·</span> 1
+          independent rollout per condition
+        </div>
+      </section>
+      <div id="error" role="alert" hidden></div>
+      <div class="artifact-links">
+        <a class="primary" href="#database">Browse expanded database ↓</a
+        ><a href="/api/benchmark/download/expanded.sqlite" download
+          >Download expanded SQLite ↓</a
+        ><a href="/api/benchmark/download/original.sqlite" download
+          >Download original SQLite ↓</a
+        >
+      </div>
+      <section class="summary">
+        <div>
+          <span class="eyebrow">ORIGINAL RECORDS PRESERVED</span
+          ><strong id="preserved">…</strong
+          ><small>Exact record comparison after expansion</small>
+        </div>
+        <div>
+          <span class="eyebrow">OFFICIAL STATE CHECK</span
+          ><strong id="outcome">Running…</strong
+          ><small id="outcome-detail"
+            >Full database compared with the gold state</small
+          >
+        </div>
+        <div>
+          <span class="eyebrow">NEGATIVE CONTROLS</span
+          ><strong id="controls">…</strong
+          ><small>No action and partial cancellation</small>
+        </div>
+      </section>
+      <section class="analysis-grid">
+        <div class="data-section">
+          <div class="section-title">
+            <h2>Environment size</h2>
+            <span>RECORDS</span>
+          </div>
+          <div
+            id="size-chart"
+            aria-label="Original and expanded record counts"
+          ></div>
+          <p id="expansion-method" class="note"></p>
+        </div>
+        <div class="task-section">
+          <div class="section-title">
+            <h2>The task</h2>
+            <a id="task-source" target="_blank" rel="noopener"
+              >Original source ↗</a
+            >
+          </div>
+          <p id="task-instruction"></p>
+          <p class="note">
+            The task instructions go to the user simulator. Gold actions are
+            used only by the checker and are withheld from the agent.
+          </p>
+          <details>
+            <summary>What this experiment does and does not test</summary>
+            <p>
+              Original task, policy, tools, user-simulation prompt, and
+              final-state verifier. Grok is accessed through the subscription
+              CLI for both agent and simulated user. The agent writes bounded
+              Python programs with one tool call per turn, respecting the retail
+              policy.
+            </p>
+            <p>
+              The expanded copy adds unrelated users and orders. It does not add
+              harder requests or new products. These two runs do not estimate
+              benchmark-wide success or prove a benefit from post-training.
+            </p>
+            <p>
+              The official checker compares final database state. That score
+              alone does not establish conversational policy compliance. Read
+              the transcript for authentication and confirmation behavior.
+            </p>
+          </details>
+        </div>
+      </section>
+      <section id="database" class="database-section">
+        <div class="section-title">
+          <h2>Browse the database</h2>
+          <span>ACTUAL SQLITE RECORDS</span>
+        </div>
+        <p class="note">
+          The original benchmark is JSON. These SQLite snapshots contain the
+          same records as an ID and nested JSON payload. This browser decodes
+          those payloads. You are viewing the environment before task execution.
+        </p>
+        <div class="db-filters">
+          <label
+            >Database<select id="db-condition">
+              <option value="expanded">Expanded</option>
+              <option value="original">Original</option>
+            </select></label
+          ><label
+            >Table<select id="db-table">
+              <option value="users">Users</option>
+              <option value="orders">Orders</option>
+              <option value="products">Products</option>
+            </select></label
+          ><label
+            >Record origin<select id="db-origin">
+              <option value="generated">Added records only</option>
+              <option value="all">All records</option>
+              <option value="original">Original records only</option>
+            </select></label
+          ><label class="db-search"
+            >Search<input
+              id="db-search"
+              type="search"
+              placeholder="ID, name, email, status…"
+          /></label>
+        </div>
+        <div class="db-table-scroll" id="db-table-content"></div>
+        <div class="db-pagination">
+          <span id="db-status" role="status">Loading records…</span>
+          <div>
+            <button id="db-prev" disabled>← Previous</button
+            ><button id="db-next" disabled>Next →</button>
+          </div>
+        </div>
+      </section>
+      <section class="quality-section" id="quality-section">
+        <div class="section-title">
+          <h2>Expansion quality</h2>
+          <a href="/api/benchmark/download/quality.json" download
+            >Download statistics ↓</a
+          >
+        </div>
+        <div id="quality-verdict" class="quality-verdict">
+          Computing exact comparisons…
+        </div>
+        <div id="quality-metrics" class="quality-metrics"></div>
+        <section id="version-comparison" hidden>
+          <div class="section-title">
+            <h2>Generator v1 vs v2</h2>
+            <a href="/api/benchmark/download/previous-expanded.sqlite" download
+              >Download previous snapshot ↓</a
+            >
+          </div>
+          <div id="version-chart"></div>
+          <p class="note" id="version-note"></p>
+        </section>
+        <div class="quality-detail">
+          <div>
+            <div class="section-title">
+              <h2>Order status distribution</h2>
+              <span>ORIGINAL VS ADDED ORDERS</span>
+            </div>
+            <div id="status-chart"></div>
+            <p id="status-distance" class="note"></p>
+          </div>
+          <div>
+            <div class="section-title">
+              <h2>Consistency & realism checks</h2>
+            </div>
+            <div id="quality-checks"></div>
+          </div>
+        </div>
+        <details class="quality-method">
+          <summary>How these statistics are calculated</summary>
+          <p id="signature-definition"></p>
+          <p>
+            Basket novelty measures product-and-option combinations, ignoring
+            IDs, prices, status, and item sequence. Duplicate content is the
+            share left after counting one instance of each distinct content
+            signature among added orders. Tracking reuse counts identifiers
+            shared by distinct orders. These are separate measures, not a
+            combined quality score.
+          </p>
+        </details>
+      </section>
+      <section class="rollout">
+        <div class="rollout-heading">
+          <div
+            class="condition-tabs"
+            role="group"
+            aria-label="Environment condition"
+          >
+            <button id="original" aria-pressed="false">Original</button
+            ><button id="expanded" aria-pressed="true">Expanded</button>
+          </div>
+          <button id="replay" class="primary" disabled>
+            Replay saved programs ↗
+          </button>
+        </div>
+        <div id="replay-result" role="status" hidden></div>
+        <div id="metrics" class="metrics"></div>
+        <div class="trace-layout">
+          <div>
+            <div class="section-title">
+              <h2>Conversation & execution</h2>
+              <span id="trace-status">LOADING</span>
+            </div>
+            <div id="trace"></div>
+          </div>
+          <div class="inspector">
+            <div class="section-title">
+              <h2>Database changes</h2>
+              <span>ACTUAL DIFF</span>
+            </div>
+            <div id="changes"></div>
+            <div class="section-title"><h2>Verifier & controls</h2></div>
+            <div id="checks"></div>
+            <p class="note">
+              The checker runs on a separate copy. Its gold-action replay cannot
+              change the state being measured.
+            </p>
+          </div>
+        </div>
+      </section>
+      <footer>
+        <span id="revision">Pinned upstream source</span>
+        <div>
+          <a href="/api/benchmark/download/expanded-report.json"
+            >Expanded run JSON ↓</a
+          >
+          ·
+          <a href="/api/benchmark/download/expanded.sqlite"
+            >Expanded SQLite ↓</a
+          >
+          · <a href="/api/benchmark/download/policy.md">Policy ↓</a>
+        </div>
+      </footer>
+    </main>
+    <dialog id="record-dialog">
+      <div class="dialog-heading">
+        <div>
+          <span class="eyebrow" id="record-origin"></span>
+          <h2 id="record-title">Record</h2>
+        </div>
+        <button id="close-record" aria-label="Close record">×</button>
+      </div>
+      <p class="note" id="record-description"></p>
+      <div class="record-columns">
+        <section>
+          <h3>Selected record</h3>
+          <pre id="record-json"></pre>
+        </section>
+        <section id="record-comparison" hidden>
+          <h3 id="record-comparison-title">Original</h3>
+          <pre id="record-original-json"></pre>
+        </section>
+      </div>
+    </dialog>
+  </body>
+</html>

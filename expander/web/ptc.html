@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Rental lab · PTC demo</title>
+    <link rel="icon" href="/ptc-icon.svg" />
+    <link rel="stylesheet" href="/ptc.css" />
+    <script src="/ptc.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/ptc.html"
+        ><span class="mark">e.</span> EnvironmentExpander
+        <span class="slash">/</span> <span>Rental lab</span></a
+      ><a class="workbench" href="/benchmark.html">Benchmark analysis ↗</a>
+    </header>
+    <main>
+      <section class="intro">
+        <div>
+          <p class="eyebrow">PROGRAMMATIC TOOL CALLING</p>
+          <h1>Car rental PTC demo</h1>
+          <p class="lead">
+            Choose a task. Run the program. Check the database result.
+          </p>
+        </div>
+        <div class="environment">
+          <span class="eyebrow">THE ENVIRONMENT</span>
+          <p>
+            <strong id="vehicle-count">200</strong> vehicles <span>+</span>
+            <strong id="booking-count">100</strong> bookings
+          </p>
+          <button id="explore" class="text-button" disabled>
+            Explore the database ↗
+          </button>
+        </div>
+      </section>
+      <div id="load-error" role="alert" hidden></div>
+      <div class="workspace" id="workspace" aria-busy="true">
+        <aside>
+          <div class="list-heading">
+            <span class="eyebrow">CHOOSE A TASK</span
+            ><span id="task-count">06</span>
+          </div>
+          <nav id="tasks" aria-label="Demo tasks"></nav>
+          <div class="sidebar-note">
+            <span class="dot"></span>
+            <div id="provenance">Loading saved programs…</div>
+            <p>Every run starts with a fresh database copy.</p>
+          </div>
+        </aside>
+        <section class="task-workspace">
+          <div class="request">
+            <div class="request-top">
+              <span class="eyebrow" id="task-label">TASK 01</span
+              ><span id="scenario">Booking request</span>
+            </div>
+            <h2 id="task-title">Loading demo…</h2>
+            <p id="request-text"></p>
+            <div class="request-bottom">
+              <div id="parameters"></div>
+              <button id="run" class="primary" disabled>
+                Run task <span>↗</span>
+              </button>
+            </div>
+          </div>
+          <div class="execution">
+            <section class="program">
+              <div class="pane-heading">
+                <span
+                  ><i></i>
+                  <span id="program-label">Saved model program</span></span
+                ><span>PYTHON</span>
+              </div>
+              <pre
+                tabindex="0"
+                aria-label="Model-written Python program"
+              ><code id="code"></code></pre>
+              <div class="code-note">
+                Tool results become inputs for the next call.
+              </div>
+            </section>
+            <section class="output">
+              <div class="pane-heading">
+                <span>Execution</span><span id="execution-status">READY</span>
+              </div>
+              <div id="execution" aria-live="polite">
+                <div class="empty">
+                  <span class="empty-icon">↳</span>
+                  <h3>Ready when you are.</h3>
+                  <p>
+                    Run this program to see the actual tool calls and database
+                    result.
+                  </p>
+                </div>
+              </div>
+            </section>
+          </div>
+          <div class="result-bar" id="result-bar" hidden>
+            <div>
+              <span class="eyebrow" id="result-label">VERIFIED RESULT</span>
+              <p id="result-text"></p>
+              <small id="result-detail"></small>
+            </div>
+            <button id="download-trace" class="text-button">
+              Download this trace ↓
+            </button>
+          </div>
+        </section>
+      </div>
+      <footer>
+        <p>
+          Six fixed tasks. Real tool execution. No new model call when you press
+          Run.
+        </p>
+        <a href="/api/ptc/download/training-candidates.jsonl" download
+          >Download saved training candidates ↓</a
+        >
+      </footer>
+    </main>
+    <dialog id="database">
+      <div class="dialog-heading">
+        <div>
+          <span class="eyebrow">SQLITE ENVIRONMENT</span>
+          <h2>Explore the data</h2>
+        </div>
+        <button id="close-database" aria-label="Close database">×</button>
+      </div>
+      <div class="data-tabs">
+        <button id="show-vehicles" aria-pressed="true">Vehicles</button
+        ><button id="show-bookings" aria-pressed="false">Bookings</button
+        ><a href="/api/ptc/download/environment.sqlite" download
+          >Download SQLite ↓</a
+        >
+      </div>
+      <div class="table-scroll" id="data-table"></div>
+    </dialog>
+  </body>
+</html>

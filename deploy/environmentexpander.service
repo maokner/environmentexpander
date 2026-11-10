@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=%h/environmentexpander
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=%h/environmentexpander/.venv/bin/expander serve --host 0.0.0.0 --allow-host 192.168.1.75 --backend grok
+ExecStart=%h/environmentexpander/.venv/bin/expander serve --host 0.0.0.0 --allow-host 192.168.1.75 --port 8766 --backend grok --ptc-run runs/ptc-live --benchmark-run runs/benchmark-retail-114-v2
 Restart=on-failure
 RestartSec=3
 

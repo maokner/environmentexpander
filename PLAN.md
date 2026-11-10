@@ -16,11 +16,48 @@ The current implementation includes:
 - Recipe export, result downloads, local draft/result restoration, and observable background jobs.
 - Reproducible examples, a standalone HTML presentation, and an optional LAN user service.
 
-Next: validate a real prototype handoff and identify the dependent generators and tool behavior checks it needs.
+For the November 9 demo, the priority is a fixed car-rental PTC workflow rather than integration with another project or generalization to unfamiliar schemas.
+The `ptc-demo` command expands the vehicle inventory, initializes valid booking history, and executes six tasks through real availability, quote, and atomic booking tools.
+Grok generated all six programs in `runs/ptc-live`; all passed independent outcome checks and rejected the no-op control.
+Saved-program replay in `runs/ptc-demo-today` also passed all six.
+See [docs/ptc-demo.md](docs/ptc-demo.md) for the walkthrough and commands.
+Passing model trajectories are exported as training candidates with explicit provenance; final responses are rendered from execution results.
+
+The November 10 localhost site at `/ptc.html` can replay each saved program, inspect tool outputs and persisted bookings, explore the source records, and download traces.
+Start it with `expander serve --port 8766 --ptc-run runs/ptc-live`.
+Each browser execution uses an isolated database copy and runs the independent verifier.
+
+On November 10, we completed the first real benchmark pilot using tau-bench retail test case 114 at pinned revision `59a200c6d575d595120f1cb70fea53cef0632f6b`.
+Independent Grok agent/user rollouts on original and expanded data both scored 1 with the official final-state checker.
+Each used eight tool calls with zero tool errors and correctly cancelled two orders with $1,317.93 in refunds.
+No-op and partial-cancellation controls scored 0 in both conditions.
+Expansion grew the environment from 1,550 to 3,050 records while preserving every original record exactly.
+The analysis page at `/benchmark.html` includes record-count charts, transcripts, database diffs, metrics, and deterministic saved-program replay.
+The persistent user service listens on all interfaces at port 8766, with the LAN address `192.168.1.75` allowlisted.
+Use <http://192.168.1.75:8766/benchmark.html> from another device on the LAN.
+See [docs/benchmark-case.md](docs/benchmark-case.md) for the complete report and limits.
+
+The analysis page now includes a searchable original/expanded SQLite browser, added-record filtering, record inspection with original content matches, and prominent downloads.
+The expansion-quality audit finds 100% original preservation and zero invalid references, but only 384 distinct status-and-items signatures among 1,000 added orders, with 0% novel content.
+It also finds 229 tracking identifiers reused across distinct orders, a realism defect from template cloning.
+The page reports the 61.6% repeated-content rate and 8.4% status distribution distance separately from task success.
+
+Generator v2 now composes new baskets from available catalog variants, assigns fresh customer/payment/tracking identifiers, and creates coherent payment, refund, gift-card, and shipment histories.
+The new snapshot is in `runs/benchmark-retail-114-v2`; v1 remains unchanged in `runs/benchmark-retail-114`.
+All 1,000 added baskets are novel and distinct under a product-and-option signature that ignores prices, IDs, status, and item order.
+All original records are preserved, with zero reference or generated financial/shipment violations and zero reused tracking IDs.
+Status, basket-size, and orders-per-user distributions match the seed exactly; product mix TVD is 4.1%.
+All 1,373 original-tool behavior probes passed, including cancellations, returns, exchanges, and rejection of non-pending cancellations.
+A fresh expanded-condition Grok rollout passed the official checker in 99.486 seconds; the unchanged original baseline rollout is explicitly reused.
+The LAN service now serves v2, with a v1/v2 quality comparison and both snapshots selectable in the database browser.
+
+Next: independently assess semantic realism and expand the evaluation beyond this single task before using the new records as training data.
+This is one unique task with two conditions, not completion of the 40-query evaluation or evidence of unfamiliar-schema generalization.
 
 ## Boundaries
 
-- Tool definitions and docs are copied unchanged; service implementations are not imported or executed.
+- General expansion copies tool definitions and docs unchanged; service implementations are not imported or executed.
+- The separate fixed car-rental PTC demo executes its own three tools through a bounded Python interpreter with independent outcome checks.
 - SQLite constraints remain enforced; model-written executable code or SQL is never accepted.
 - Semantic review samples at most 30 rows per rule and does not repair records automatically.
 - Capacity checks are grouped totals; temporal overlap needs a specialized future template.
@@ -32,6 +69,8 @@ Next: validate a real prototype handoff and identify the dependent generators an
 - Complex domain constraints may require custom recipe settings before a build can succeed.
 
 ## Remaining work
+
+The general expansion items below are deferred while the fixed-domain PTC demo is the priority.
 
 - [ ] Add dependent generators for correlated structured fields and temporal inventory.
 - [ ] Define a harness contract for executing service behavior tests.
