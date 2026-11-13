@@ -8,29 +8,32 @@
     <link rel="stylesheet" href="/ptc.css" />
     <link rel="stylesheet" href="/benchmark.css" />
     <script src="/benchmark.js" defer></script>
+    <script src="/retail-ptc.js" defer></script>
   </head>
   <body>
     <header>
       <a class="brand" href="/benchmark.html"
         ><span class="mark">e.</span> EnvironmentExpander
         <span class="slash">/</span> <span>Case analysis</span></a
-      ><a class="workbench" href="/ptc.html">Rental demo ↗</a>
+      ><a class="workbench" href="/">Expansion workbench ↗</a>
     </header>
     <main>
       <section class="case-heading">
         <p class="eyebrow">τ-BENCH · RETAIL · TEST CASE 114</p>
         <h1>Cancel all pending orders.</h1>
         <p class="lead">
-          An original benchmark task, before and after expanding its
-          environment.
+          An original benchmark task, before and after expanding its environment
+          with varied customers, email formats, and order contents.
         </p>
-        <div class="scope">
+        <div class="scope" id="rollout-provenance">
           1 unique task <span>·</span> 2 environment conditions <span>·</span> 1
           independent rollout per condition
         </div>
       </section>
       <div id="error" role="alert" hidden></div>
       <div class="artifact-links">
+        <a href="#retail-ptc">See programmatic tool calling ↓</a>
+        <a href="#diversity">Inspect diversity ↓</a>
         <a class="primary" href="#database">Browse expanded database ↓</a
         ><a href="/api/benchmark/download/expanded.sqlite" download
           >Download expanded SQLite ↓</a
@@ -45,16 +48,16 @@
           ><small>Exact record comparison after expansion</small>
         </div>
         <div>
-          <span class="eyebrow">OFFICIAL STATE CHECK</span
-          ><strong id="outcome">Running…</strong
-          ><small id="outcome-detail"
-            >Full database compared with the gold state</small
+          <span class="eyebrow">ADDED EMAIL VARIETY</span
+          ><strong id="identity-coverage">…</strong
+          ><small
+            >Domains and name-derived formats, measured from records</small
           >
         </div>
         <div>
-          <span class="eyebrow">NEGATIVE CONTROLS</span
-          ><strong id="controls">…</strong
-          ><small>No action and partial cancellation</small>
+          <span class="eyebrow">DISTINCT ADDED BASKETS</span
+          ><strong id="basket-coverage">…</strong
+          ><small>Product and option choices, excluding IDs and prices</small>
         </div>
       </section>
       <section class="analysis-grid">
@@ -102,6 +105,31 @@
             </p>
           </details>
         </div>
+      </section>
+      <section id="diversity" class="database-section">
+        <div class="section-title">
+          <h2>Diversity in the expanded environment</h2>
+          <a href="/api/benchmark/download/quality.json" download
+            >Download audit ↓</a
+          >
+        </div>
+        <p class="note" id="diversity-scope"></p>
+        <div id="profile-metrics" class="quality-metrics"></div>
+        <div class="quality-detail">
+          <div>
+            <h3>Email domains</h3>
+            <div id="domain-chart" class="identity-chart"></div>
+          </div>
+          <div>
+            <h3>Email formats</h3>
+            <div id="format-chart" class="identity-chart"></div>
+          </div>
+        </div>
+        <div class="section-title sample-heading">
+          <h2>Inspect generated examples</h2>
+          <span>SELECTED FOR COVERAGE</span>
+        </div>
+        <div id="diversity-examples" class="db-table-scroll"></div>
       </section>
       <section id="database" class="database-section">
         <div class="section-title">
@@ -160,7 +188,7 @@
         <div id="quality-metrics" class="quality-metrics"></div>
         <section id="version-comparison" hidden>
           <div class="section-title">
-            <h2>Generator v1 vs v2</h2>
+            <h2>Previous and current generation</h2>
             <a href="/api/benchmark/download/previous-expanded.sqlite" download
               >Download previous snapshot ↓</a
             >
@@ -197,7 +225,84 @@
           </p>
         </details>
       </section>
+      <section id="retail-ptc" class="database-section" hidden>
+        <div class="section-title">
+          <h2>From expanded records to programmatic tool calling</h2>
+          <span>DERIVED SCENARIO</span>
+        </div>
+        <p class="lead" id="ptc-request"></p>
+        <p class="note" id="ptc-scenario"></p>
+        <p class="note">
+          This adaptation allows sequential tool calls inside a program.
+          Authentication, account boundaries, and confirmation before changes
+          remain required. Both modes use the same adapted policy and a
+          deterministic customer confirmation. The original benchmark below is
+          unchanged.
+        </p>
+        <div id="ptc-comparison-chart"></div>
+        <p class="note" id="ptc-comparison-note"></p>
+        <div class="rollout-heading">
+          <div
+            class="condition-tabs"
+            role="group"
+            aria-label="Tool calling interface"
+          >
+            <button id="retail-direct" aria-pressed="false">
+              Direct tools
+            </button>
+            <button id="retail-program" aria-pressed="true">
+              Programmatic tools
+            </button>
+          </div>
+          <button id="retail-replay" class="primary" disabled>
+            Replay recorded execution
+          </button>
+        </div>
+        <div id="retail-replay-result" role="status" hidden></div>
+        <div id="retail-ptc-metrics" class="metrics"></div>
+        <div class="trace-layout">
+          <div>
+            <div class="section-title">
+              <h2>Model decisions & execution</h2>
+              <span id="retail-ptc-status"></span>
+            </div>
+            <div id="retail-ptc-trace"></div>
+          </div>
+          <div class="inspector">
+            <div class="section-title"><h2>Actual database changes</h2></div>
+            <div id="retail-ptc-changes"></div>
+            <details class="quality-method">
+              <summary>Policy adaptation and source</summary>
+              <p id="retail-policy-change"></p>
+            </details>
+          </div>
+        </div>
+        <div class="artifact-links sample-heading">
+          <a
+            href="/api/benchmark/ptc-comparison/download/scenario.json"
+            download
+            >Scenario & provenance ↓</a
+          >
+          <a href="/api/benchmark/ptc-comparison/download/initial.json" download
+            >Starting database JSON ↓</a
+          >
+          <a
+            href="/api/benchmark/ptc-comparison/download/ptc-report.json"
+            download
+            >PTC code & trace ↓</a
+          >
+          <a
+            href="/api/benchmark/ptc-comparison/download/direct-report.json"
+            download
+            >Direct-tool trace ↓</a
+          >
+        </div>
+      </section>
       <section class="rollout">
+        <div class="section-title sample-heading">
+          <h2>Original tau-bench reference</h2>
+          <span>UNCHANGED TASK & POLICY</span>
+        </div>
         <div class="rollout-heading">
           <div
             class="condition-tabs"

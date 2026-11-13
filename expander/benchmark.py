@@ -198,6 +198,7 @@ def prepare(checkout, destination, seed=0):
             Path(__file__),
             Path(__file__).with_name("retail_generation.py"),
             Path(__file__).with_name("benchmark_quality.py"),
+            Path(__file__).with_name("retail_identity.py"),
         )
     }
     dump(root / "generation.json", generation)
@@ -242,7 +243,7 @@ def prepare(checkout, destination, seed=0):
             "original_records_preserved": preserved,
             "expansion_report": built["report"],
             "method": generation["method"],
-            "generator_version": 2,
+            "generator_version": generation["version"],
             "seed": seed,
             "checkout": str(Path(checkout).resolve()),
             "source_files": {
@@ -476,7 +477,7 @@ def main():
     parser.add_argument("--checkout", type=Path, default=Path("runs/tau-bench-upstream"))
     parser.add_argument("--output", type=Path, default=Path("runs/benchmark-retail-114"))
     parser.add_argument("--condition", choices=["original", "expanded"], default="expanded")
-    parser.add_argument("--backend", choices=["grok", "claude"], default="grok")
+    parser.add_argument("--backend", choices=["grok", "claude", "gateway"], default="grok")
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
     if args.mode == "prepare":

@@ -1,4 +1,4 @@
-"""Validated, text-only calls to explicitly selected subscription CLIs."""
+"""Validated, text-only calls to explicitly selected model backends."""
 
 import json
 import os
@@ -21,7 +21,7 @@ class SemanticReview(Model):
     explanation: str
 
 
-def call(prompt, output_model, log_dir=None, timeout=180, backend="grok"):
+def _call_cli(prompt, output_model, timeout, backend):
     if backend not in {"claude", "grok"}:
         raise ValueError(f"Unsupported model backend: {backend}")
     label = "Grok" if backend == "grok" else "Claude Code"
@@ -31,7 +31,6 @@ def call(prompt, output_model, log_dir=None, timeout=180, backend="grok"):
             f"{label} is not installed. Use a no-model recipe or install and sign in to {label}."
         )
     schema = json.dumps(output_model.model_json_schema())
-    started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="expander-model-") as work:
         # No project files are exposed. Each CLI gets its own text-only invocation.
         command = [
@@ -124,6 +123,17 @@ def call(prompt, output_model, log_dir=None, timeout=180, backend="grok"):
         result = output_model.model_validate(payload)
     except (KeyError, TypeError, json.JSONDecodeError) as exc:
         raise ValueError(f"{label} did not return valid structured output") from exc
+    return result, envelope
+
+
+def call(prompt, output_model, log_dir=None, timeout=180, backend="grok"):
+    started = time.monotonic()
+    if backend == "gateway":
+        from .gateway import generate
+
+        result, envelope = generate(prompt, output_model, timeout)
+    else:
+        result, envelope = _call_cli(prompt, output_model, timeout, backend)
     if log_dir:
         Path(log_dir).mkdir(parents=True, exist_ok=True)
         with (Path(log_dir) / "calls.jsonl").open("a") as log:

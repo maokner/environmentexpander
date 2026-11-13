@@ -2,6 +2,9 @@
 
 # EnvironmentExpander
 
+For the November 13 update, open the [interactive evidence demo](demos/hans-update/README.md).
+It contains actual DeepSeek-generated retail and airline records, accounting checks, negative controls, provenance and the frozen run download.
+
 Expand an existing SQLite environment using an editable recipe of generators and invariant templates.
 The local workbench can recommend settings through Grok or Claude Code, generate more data, validate hard rules, and export clean and deliberately messy variants.
 
@@ -59,11 +62,17 @@ Drafts, completed results, and active job references are restored after a page r
 
 ## Headless use
 
+Use `--backend gateway` for generation through the shared API gateway.
+See [gateway setup and the first checked batch](docs/gateway.md) for environment variables and commands.
+
 The first real benchmark case is available at <http://192.168.1.75:8766/benchmark.html> on the LAN, or <http://localhost:8766/benchmark.html> on the server.
 See [the benchmark case report](docs/benchmark-case.md) for source provenance, measured results, limitations, and reproduction commands.
-The current site serves generator v2, with the previous snapshot retained for comparison.
+The current benchmark presentation uses a real tau-bench retail task and generator v3, with the previous snapshot retained for comparison.
+Its diversity section shows customer profiles, email-domain and format distributions, novel baskets, and generated examples linked to actual records.
+The [retail PTC walkthrough](docs/retail-ptc.md) adds a labeled derived scenario, fresh direct-tool and PTC executions, comparison charts, model-written programs, and replay on fresh state.
+Open `/benchmark.html#retail-ptc` to present it alongside the unchanged source benchmark.
 
-For the fixed car-rental PTC demonstration, see [the demo runbook](docs/ptc-demo.md).
+For the earlier fixed car-rental PTC demonstration, see [the demo runbook](docs/ptc-demo.md).
 Start `.venv/bin/expander serve --port 8766 --ptc-run runs/ptc-live` and open <http://localhost:8766/ptc.html> for the interactive demo.
 Run `.venv/bin/expander ptc-demo runs/my-ptc-demo --backend grok` to create a dataset, execute six model-written tool programs, and export checked trajectory candidates.
 Use `--scripted` for a labeled reference run without model calls, or `--replay runs/ptc-live` to execute the saved live programs again.

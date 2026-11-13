@@ -3,6 +3,105 @@
 import json
 from collections import Counter, defaultdict
 
+from .retail_identity import classify_email
+
+
+def customer_diversity(users):
+    """Measure identity and profile coverage within one cohort, excluding record IDs."""
+    emails = Counter(u.get("email") for u in users.values())
+    classified = [classify_email(u) for u in users.values()]
+    domains = Counter(e["domain"] for e in classified if e["domain"] != "invalid")
+    formats = Counter(e["format"] for e in classified if e["format"] not in {"invalid", "other"})
+    names = {
+        (u.get("name", {}).get("first_name"), u.get("name", {}).get("last_name"))
+        for u in users.values()
+        if u.get("name")
+    }
+    geography = {
+        (u["address"].get("city"), u["address"].get("state"), u["address"].get("zip"))
+        for u in users.values()
+        if u.get("address")
+    }
+    return {
+        "users": len(users),
+        "distinct_full_names": len(names),
+        "distinct_first_names": len({n[0] for n in names}),
+        "distinct_last_names": len({n[1] for n in names}),
+        "geographic_groups": len(geography),
+        "email_domains": dict(sorted(domains.items())),
+        "email_domain_count": len(domains),
+        "email_formats": dict(sorted(formats.items())),
+        "email_format_count": len(formats),
+        "other_email_formats": sum(e["format"] == "other" for e in classified),
+        "invalid_emails": sum(e["format"] == "invalid" for e in classified),
+        "numeric_suffixes": sum(e["numeric_suffix"] for e in classified),
+        "without_numeric_suffix": sum(not e["numeric_suffix"] for e in classified),
+        "duplicate_emails": sum(n - 1 for n in emails.values()),
+        "payment_types": dict(
+            Counter(
+                p.get("source", "unknown")
+                for u in users.values()
+                for p in u.get("payment_methods", {}).values()
+            )
+        ),
+    }
+
+
+def diversity_examples(original, expanded, limit=12):
+    """Choose inspectable generated records that cover different business and identity values."""
+    candidates = []
+    for key, user in expanded["users"].items():
+        if key in original["users"]:
+            continue
+        email = classify_email(user)
+        for oid in user.get("orders", []):
+            order = expanded["orders"][oid]
+            features = {
+                ("domain", email["domain"]),
+                ("format", email["format"]),
+                ("suffix", email["numeric_suffix"]),
+                ("status", order["status"]),
+                ("basket_size", len(order["items"])),
+            }
+            features.update(("payment", p.get("source")) for p in user["payment_methods"].values())
+            candidates.append((key, oid, user, order, email, features))
+    examples, covered, selected_users = [], set(), set()
+    while candidates and len(examples) < limit:
+        candidate = max(
+            candidates,
+            key=lambda c: (c[0] not in selected_users, len(c[5] - covered)),
+        )
+        key, oid, user, order, email, features = candidate
+        candidates.remove(candidate)
+        if key in selected_users:
+            continue
+        covered.update(features)
+        selected_users.add(key)
+        examples.append(
+            {
+                "user_id": key,
+                "name": " ".join(user.get("name", {}).values()),
+                "email": user.get("email"),
+                "email_format": email["format"],
+                "city": user.get("address", {}).get("city"),
+                "state": user.get("address", {}).get("state"),
+                "order_id": oid,
+                "status": order["status"],
+                "items": [
+                    {
+                        "name": i.get("name"),
+                        "options": i.get("options", {}),
+                        "price": i.get("price"),
+                    }
+                    for i in order["items"]
+                ],
+                "payment_types": sorted(
+                    {p.get("source", "unknown") for p in user["payment_methods"].values()}
+                ),
+            }
+        )
+    return examples
+
 
 def order_signature(order):
     """Business content, excluding identity, customer, address, and payment fields."""
@@ -159,6 +258,14 @@ def quality_report(original, expanded):
             "original": sum(n > 1 for n in original_emails.values()),
             "expanded": sum(n > 1 for n in expanded_emails.values()),
         },
+        "customer_diversity": {
+            "original": customer_diversity(original["users"]),
+            "generated": customer_diversity(
+                {k: u for k, u in expanded["users"].items() if k not in original["users"]}
+            ),
+        },
+        "diversity_examples": diversity_examples(original, expanded),
+        "diversity_scope": "Customer values and email formats measured separately from basket novelty. Examples are selected for coverage, not randomly sampled. Domains and formats have balanced generator quotas, not estimated population frequencies. Names, geographic groups, and product types come from the seed; new combinations are not new categories.",
         "generated_orders": count,
         "distinct_generated_order_signatures": len(signature_counts),
         "novel_generated_order_signatures": len(new_signatures),

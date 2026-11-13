@@ -19,6 +19,55 @@ def benchmark_router(directory):
     root = Path(directory).resolve()
     router = APIRouter(prefix="/api/benchmark")
 
+    @router.get("/ptc-comparison")
+    def ptc_comparison():
+        directory = root / "ptc-comparison"
+        if not (directory / "scenario.json").is_file():
+            return {"available": False}
+        conditions = {}
+        for mode in ("direct", "ptc"):
+            report = directory / mode / "report.json"
+            progress = directory / mode / "progress.json"
+            conditions[mode] = (
+                {"status": "complete", **json.loads(report.read_text())}
+                if report.is_file()
+                else {"status": "running", **json.loads(progress.read_text())}
+                if progress.is_file()
+                else {"status": "pending"}
+            )
+        return {
+            "available": True,
+            "scenario": json.loads((directory / "scenario.json").read_text()),
+            "conditions": conditions,
+        }
+
+    @router.post("/ptc-comparison/{mode}/replay")
+    def replay_ptc(mode: str):
+        if (
+            mode not in {"direct", "ptc"}
+            or not (root / "ptc-comparison" / mode / "report.json").is_file()
+        ):
+            raise HTTPException(404, "Recorded PTC comparison not available")
+        from .retail_ptc import replay
+
+        return replay(root / "ptc-comparison", mode)
+
+    @router.get("/ptc-comparison/download/{filename}")
+    def download_ptc(filename: str):
+        files = {
+            "scenario.json": "scenario.json",
+            "initial.json": "initial.json",
+            "policy.md": "policy.md",
+            "direct-report.json": "direct/report.json",
+            "ptc-report.json": "ptc/report.json",
+        }
+        if filename not in files:
+            raise HTTPException(404, "Artifact not found")
+        path = root / "ptc-comparison" / files[filename]
+        if not path.is_file():
+            raise HTTPException(404, "Artifact not available")
+        return FileResponse(path, filename=filename)
+
     def read(filename):
         try:
             return json.loads((root / filename).read_text())
@@ -115,7 +164,7 @@ def benchmark_router(directory):
                 )
         if (root / "generation.json").is_file():
             report["generation"] = read("generation.json")
-            if report["generation"].get("version") == 2:
+            if report["generation"].get("version", 1) >= 2:
                 report["generation"]["validation"] = validate_generated(
                     original, expanded, report["generation"]
                 )
@@ -214,6 +263,9 @@ def benchmark_router(directory):
             "policy.md",
             "source-license.txt",
             "generation.json",
+            "original.json",
+            "expanded.json",
+            "tools.json",
             "original.sqlite",
             "expanded.sqlite",
         }

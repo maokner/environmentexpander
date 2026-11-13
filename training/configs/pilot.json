@@ -1,0 +1,20 @@
+{
+  "status": "proposal_only_not_a_trainer_launch_config",
+  "framework_preference": "reuse_lab_stack_if_confirmed_else_trl",
+  "checkpoint_family_candidate": "Qwen3 dense instruction/tool-capable",
+  "checkpoint_id": null,
+  "checkpoint_revision": null,
+  "tokenizer_revision": null,
+  "chat_template_sha256": null,
+  "dependency_lock": null,
+  "device": "cpu",
+  "allow_model_execution": false,
+  "sft": {"assistant_only_loss": true, "packing": false},
+  "rl": {"algorithm": "GRPO", "num_generations": 4, "max_optimizer_steps_initial": 5},
+  "episode": {"max_policy_turns": 48, "max_underlying_tool_calls": 64,
+    "max_program_calls": 32, "max_program_iterations": 200,
+    "max_program_characters": 12000, "max_ast_nodes": 500,
+    "interpreter_seconds": 2, "max_observation_characters": 32000},
+  "proposed_worker": {"wall_seconds": 120, "memory_mib": 512, "cpus": 1,
+    "network": "none", "per_message_bytes": 131072, "total_output_bytes": 4194304}
+}

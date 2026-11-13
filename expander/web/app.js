@@ -54,8 +54,8 @@ function syncBackend() {
   backendAvailable = backend?.available || false;
   $("#backend-select").value = selectedBackend();
   $("#backend-status").textContent = backendAvailable
-    ? "Installed on server"
-    : "Not installed on server";
+    ? (selectedBackend() === "gateway" ? "Configured on server" : "Installed on server")
+    : (selectedBackend() === "gateway" ? "Not configured on server" : "Not installed on server");
   $("#recommend-button").textContent =
     `Suggest with ${backend?.label || selectedBackend()}`;
 }

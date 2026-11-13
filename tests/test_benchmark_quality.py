@@ -1,7 +1,9 @@
 import copy
 import json
 import sqlite3
+from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from expander.benchmark_quality import quality_report
@@ -68,6 +70,24 @@ def test_quality_detects_mutation_and_broken_links():
     assert q["relationship_violations"]["expanded"]["missing_payment_method"] == 1
 
 
+def test_identity_audit_reports_actual_collapsed_data_without_generator_labels():
+    from expander.benchmark_quality import customer_diversity
+
+    users = {
+        str(i): {"name": {"first_name": "Alex", "last_name": "Lee"}, "email": email}
+        for i, email in enumerate(("alex.lee@example.com", "alex_lee@gmail.com", "al@outlook.com"))
+    }
+    report = customer_diversity(users)
+    assert report["email_domain_count"] == report["email_format_count"] == 3
+    assert report["without_numeric_suffix"] == 3
+    for user in users.values():
+        user["email"] = "alex.lee.123@example.com"
+    report = customer_diversity(users)
+    assert report["email_domain_count"] == report["email_format_count"] == 1
+    assert report["duplicate_emails"] == 2
+    assert report["numeric_suffixes"] == 3
+
+
 def test_database_browser_filters_inspects_and_checks_actual_sqlite(tmp_path):
     original, expanded = datasets()
     root = tmp_path / "case"
@@ -105,3 +125,61 @@ def test_database_browser_filters_inspects_and_checks_actual_sqlite(tmp_path):
         assert not client.get("/api/benchmark/quality").json()["sqlite_payload_matches_json"][
             "expanded"
         ]
+
+
+def test_real_benchmark_diversity_page_and_record_inspection(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    from expander.benchmark import prepare
+
+    checkout = Path(__file__).resolve().parents[1] / "runs/tau-bench-upstream"
+    if not checkout.exists():
+        pytest.skip("Pinned upstream checkout is required for benchmark integration")
+    pytest.importorskip("litellm")
+    root = tmp_path / "case"
+    prepare(checkout, root)
+    with TestClient(create_app(tmp_path / "web", benchmark_run=root)) as client:
+        q = client.get("/api/benchmark/quality").json()
+        added = q["customer_diversity"]["generated"]
+        assert added["email_domain_count"] == 6 and added["email_format_count"] == 8
+        assert added["numeric_suffixes"] and added["without_numeric_suffix"]
+        assert q["novel_basket_rate"] == 1 and q["duplicate_basket_rate"] == 0
+        assert q["generation"]["validation"]["errors"] == {}
+        assert q["generation"]["behavior_probes"]["failures"] == []
+        assert all(q["sqlite_payload_matches_json"].values())
+        for example in q["diversity_examples"]:
+            assert (
+                example["user_id"] not in json.loads((root / "original.json").read_text())["users"]
+            )
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+
+            def serve(route):
+                response = client.request(route.request.method, route.request.url)
+                route.fulfill(
+                    status=response.status_code,
+                    headers={"content-type": response.headers.get("content-type", "")},
+                    body=response.content,
+                )
+
+            page.route("http://testserver/**", serve)
+            page.goto("http://testserver/benchmark.html")
+            expect(page.locator("#identity-coverage")).to_have_text("6 domains · 8 formats")
+            expect(page.locator("#basket-coverage")).to_have_text("1,000 / 1,000")
+            expect(page.locator("#diversity-examples tbody tr")).to_have_count(12)
+            page.locator("#diversity-examples .record-link").first.click()
+            expect(page.locator("#record-dialog")).to_be_visible()
+            expect(page.locator("#record-json")).to_contain_text('"email"')
+            page.locator("#close-record").click()
+            page.locator("#diversity").scroll_into_view_if_needed()
+            page.screenshot(path=str(tmp_path / "benchmark-diversity-desktop.png"))
+            for width in (1440, 768, 390):
+                page.set_viewport_size({"width": width, "height": 900})
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+            page.locator("#diversity").scroll_into_view_if_needed()
+            page.screenshot(path=str(tmp_path / "benchmark-diversity-mobile.png"))
+            browser.close()
+            assert not errors

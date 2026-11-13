@@ -63,6 +63,7 @@
   font-size: 11px;
   text-decoration: underline;
   text-underline-offset: 4px;
+  white-space: nowrap;
 }
 .chart-row {
   display: grid;
@@ -84,7 +85,7 @@
 .bar {
   height: 10px;
   background: var(--ink);
-  min-width: 2px;
+  min-width: 0;
 }
 .bar.expanded {
   background: #92b86a;
@@ -591,4 +592,54 @@ footer > div {
 }
 #version-chart .chart-row {
   grid-template-columns: 125px 1fr;
+}
+.identity-chart .chart-row {
+  grid-template-columns: 95px minmax(0, 1fr);
+}
+.identity-chart .bar-row span {
+  white-space: nowrap;
+}
+#diversity .note {
+  margin: 0 0 24px;
+}
+#diversity h3 {
+  font-size: 13px;
+  font-weight: 500;
+  margin: 0 0 18px;
+}
+.sample-heading {
+  margin-top: 28px;
+}
+#diversity-examples {
+  max-height: 540px;
+}
+#ptc-comparison-chart {
+  max-width: 850px;
+  margin-top: 30px;
+}
+#ptc-comparison-chart .chart-row {
+  grid-template-columns: 100px minmax(0, 1fr);
+}
+#retail-replay-result {
+  padding: 16px;
+  background: #eaf3e2;
+  margin-bottom: 24px;
+  font-size: 12px;
+}
+.customer-reply {
+  margin-top: 14px !important;
+  padding: 14px;
+  background: #eaf3e2;
+}
+.transcript-entry pre.expanded-program {
+  max-height: none;
+}
+.program-expand {
+  display: block;
+  margin: 10px 0 14px;
+  font-size: 11px;
+}
+.transcript-entry .program-failure {
+  color: #a7432c;
+  margin-top: 12px;
 }

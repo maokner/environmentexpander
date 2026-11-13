@@ -241,7 +241,7 @@ async function init() {
     const scripted = demo.report.mode === "scripted";
     $("provenance").textContent = scripted
       ? "Scripted reference programs"
-      : `Saved ${demo.report.backend === "grok" ? "Grok" : "Claude"} programs`;
+      : `Saved ${{ grok: "Grok", claude: "Claude", gateway: "Gateway" }[demo.report.backend] || demo.report.backend} programs`;
     $("program-label").textContent = scripted
       ? "Scripted reference program"
       : "Model-written program";

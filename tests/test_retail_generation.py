@@ -4,6 +4,7 @@ import pytest
 
 from expander.benchmark_quality import basket_signature, quality_report
 from expander.retail_generation import generate_retail, validate_generated
+from expander.retail_identity import DOMAINS, FORMATS, classify_email, varied_email
 
 
 def seed_data():
@@ -107,6 +108,32 @@ def test_generation_is_coherent_preserves_seed_and_creates_real_new_choices(seed
     assert q["tracking"]["expanded"]["identifiers_shared_across_orders"] == 0
     assert q["relationship_violation_totals"]["expanded"] == 0
     assert generate_retail(original, ["new1", "new2", "new3"], seed) == (expanded, manifest)
+    added = q["customer_diversity"]["generated"]
+    assert added["email_domain_count"] == 3
+    assert added["email_format_count"] == 3
+    assert added["duplicate_emails"] == added["invalid_emails"] == 0
+    assert added["geographic_groups"] == q["customer_diversity"]["original"]["geographic_groups"]
+    assert added["payment_types"] == q["customer_diversity"]["original"]["payment_types"]
+
+
+def test_email_variation_covers_formats_handles_accents_and_resolves_collisions():
+    import random
+
+    rng, used = random.Random(7), set()
+    name = {"first_name": "Zoë", "last_name": "O'Neill"}
+    for domain in DOMAINS:
+        for style in FORMATS:
+            for _ in range(3):
+                address = varied_email(name, domain, style, used, rng)
+                user = {"name": name, "email": address}
+                assert classify_email(user)["format"] == style
+                assert classify_email(user)["domain"] == domain
+    assert len(used) == len(DOMAINS) * len(FORMATS) * 3
+    suffixes = [classify_email({"name": name, "email": e})["numeric_suffix"] for e in used]
+    assert any(suffixes) and not all(suffixes)
+    assert classify_email({"email": "broken@@domain"})["format"] == "invalid"
+    assert classify_email({"email": "@domain.com"})["format"] == "invalid"
+    assert classify_email({"email": "arbitrary@gmail.com", "name": name})["format"] == "other"
 
 
 def test_business_choice_novelty_ignores_cosmetic_changes():

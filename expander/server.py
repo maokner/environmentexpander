@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -41,7 +42,7 @@ class BuildRequest(Model):
 def create_app(
     root=Path("runs/workbench"), allowed_hosts=(), backend="grok", ptc_run=None, benchmark_run=None
 ):
-    if backend not in {"grok", "claude"}:
+    if backend not in {"grok", "claude", "gateway"}:
         raise ValueError("Unsupported model backend")
     trusted_hosts = {"localhost", "127.0.0.1", "testserver", *allowed_hosts}
     root = Path(root).resolve()
@@ -123,12 +124,24 @@ def create_app(
 
     @app.get("/api/templates")
     def templates():
+        def available(name):
+            if name == "gateway":
+                return bool(
+                    os.environ.get("EXPANDER_GATEWAY_API_KEY", "").strip()
+                    and os.environ.get("EXPANDER_GATEWAY_BASE_URL", "").strip()
+                )
+            return bool(shutil.which(name))
+
         return {
             "templates": TEMPLATES,
-            "backend": {"name": backend, "available": bool(shutil.which(backend))},
+            "backend": {"name": backend, "available": available(backend)},
             "backends": [
-                {"name": name, "label": label, "available": bool(shutil.which(name))}
-                for name, label in (("grok", "Grok"), ("claude", "Claude Code"))
+                {"name": name, "label": label, "available": available(name)}
+                for name, label in (
+                    ("grok", "Grok"),
+                    ("claude", "Claude Code"),
+                    ("gateway", "Gateway"),
+                )
             ],
         }
 
@@ -179,7 +192,7 @@ def create_app(
 
     @app.post("/api/environments/{env_id}/recommend")
     def recommendations(env_id: str, payload: RecommendRequest):
-        if payload.backend not in {"grok", "claude"}:
+        if payload.backend not in {"grok", "claude", "gateway"}:
             raise HTTPException(400, "Unsupported model backend")
         directory = source(env_id)
         return start_job(

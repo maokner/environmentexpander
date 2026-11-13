@@ -7,6 +7,7 @@ from collections import Counter
 from decimal import Decimal
 
 from .benchmark_quality import basket_signature, quality_report
+from .retail_identity import DOMAINS, FORMATS, varied_email
 
 
 def cents(value):
@@ -53,12 +54,21 @@ def generate_retail(original, user_keys, seed=0):
     identifiers = Identifiers(original)
     expanded = copy.deepcopy(original)
     profiles = list(original["users"].values())
+    profile_deck = profiles.copy()
+    address_deck = [u["address"] for u in profiles]
+    rng.shuffle(profile_deck)
+    rng.shuffle(address_deck)
     first_names = sorted({u["name"]["first_name"] for u in profiles})
     last_names = sorted({u["name"]["last_name"] for u in profiles})
     identities = {
         (u["name"]["first_name"], u["name"]["last_name"], u["address"]["zip"]) for u in profiles
     }
     emails = {u["email"] for u in profiles}
+    # Balanced coverage is a presentation corpus choice, not a population estimate.
+    domains = [DOMAINS[i % len(DOMAINS)] for i in range(len(user_keys))]
+    formats = [FORMATS[i % len(FORMATS)] for i in range(len(user_keys))]
+    rng.shuffle(domains)
+    rng.shuffle(formats)
     order_counts = [len(u["orders"]) for u in profiles]
     statuses = [o["status"] for o in original["orders"].values()]
     sizes = [len(o["items"]) for o in original["orders"].values()]
@@ -84,19 +94,25 @@ def generate_retail(original, user_keys, seed=0):
     weights = [product_weights[key] for key in product_ids]
     seen_baskets = {basket_signature(order) for order in original["orders"].values()}
     manifest = {
-        "version": 2,
+        "version": 3,
         "seed": seed,
-        "method": "Catalog-based basket generation with exact seed status, basket-size, and orders-per-user quotas; rejection of existing or repeated baskets; coherent payment and shipment histories.",
+        "method": "Catalog-based novel baskets with seed status, basket-size, and orders-per-user quotas; coherent payment and shipment histories; recombined customer names and geographic groups; six email domains and eight name-derived formats with optional random suffixes.",
+        "identity_policy": {
+            "domains": list(DOMAINS),
+            "formats": list(FORMATS),
+            "numeric_suffix_probability": 0.35,
+            "coverage": "Balanced domain and format coverage, not real-world frequency estimates. Synthetic addresses are data only; no email is sent.",
+        },
         "opening_gift_balances": {},
         "rejected_baskets": 0,
     }
     position = 0
     for index, (key, count) in enumerate(zip(user_keys, order_counts, strict=True)):
-        user = copy.deepcopy(rng.choice(profiles))
+        user = copy.deepcopy(profile_deck[index])
         user["orders"] = []
         for _ in range(1000):
             name = {"first_name": rng.choice(first_names), "last_name": rng.choice(last_names)}
-            address = copy.deepcopy(rng.choice(profiles)["address"])
+            address = copy.deepcopy(address_deck[index])
             identity = (name["first_name"], name["last_name"], address["zip"])
             if identity not in identities:
                 identities.add(identity)
@@ -107,14 +123,7 @@ def generate_retail(original, user_keys, seed=0):
         if len(street) == 2:
             address["address1"] = f"{rng.randint(1, 9999)} {street[1]}"
         user.update(name=name, address=address)
-        email_index = index + 1
-        while True:
-            email = f"{name['first_name'].lower()}.{name['last_name'].lower()}.{email_index}@example.com"
-            if email not in emails:
-                emails.add(email)
-                user["email"] = email
-                break
-            email_index += len(user_keys)
+        user["email"] = varied_email(name, domains[index], formats[index], emails, rng)
         payments = {}
         for payment in user["payment_methods"].values():
             payment = copy.deepcopy(payment)
@@ -239,6 +248,18 @@ def generate_retail(original, user_keys, seed=0):
         failures.append("Status quota mismatch")
     if quality["product_total_variation_distance"] > 0.1:
         failures.append("Product mix shifted by more than 10% TVD")
+    identity = quality["customer_diversity"]["generated"]
+    if identity["email_domain_count"] < min(len(DOMAINS), len(user_keys)):
+        failures.append("Email domain coverage incomplete")
+    if identity["email_format_count"] < min(len(FORMATS), len(user_keys)):
+        failures.append("Email format coverage incomplete")
+    if identity["invalid_emails"] or identity["duplicate_emails"]:
+        failures.append("Invalid or repeated generated emails")
+    if (
+        quality["duplicate_email_values"]["expanded"]
+        != quality["duplicate_email_values"]["original"]
+    ):
+        failures.append("New email collisions with seed records")
     if failures:
         raise ValueError("Retail quality gates failed: " + ", ".join(failures))
     manifest["quality_gates"] = {
@@ -248,6 +269,9 @@ def generate_retail(original, user_keys, seed=0):
         "product_mix_max_tvd": 0.1,
         "status_mix_tvd": 0,
         "preserve_all_originals": True,
+        "email_domains_required": min(len(DOMAINS), len(user_keys)),
+        "email_formats_required": min(len(FORMATS), len(user_keys)),
+        "no_new_email_collisions": True,
     }
     return expanded, manifest
 

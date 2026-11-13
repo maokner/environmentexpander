@@ -1,12 +1,52 @@
 # First real benchmark case
 
+For the subsequent model-written program execution and direct-tool comparison, see [the retail PTC runbook](retail-ptc.md).
+It is a separately labeled derived scenario on the same page; the source benchmark below keeps its original task and policy.
+
 Open <http://192.168.1.75:8766/benchmark.html> from another device on the same LAN.
 On the server itself, <http://localhost:8766/benchmark.html> also works.
 The site runs under the enabled `environmentexpander.service` user service and restarts after process failure.
 
-## Current version: generator v2
+## Current version: generator v3
 
-The site now serves `runs/benchmark-retail-114-v2`.
+The November 11 presentation uses the real tau-bench retail task described below, with data in `runs/benchmark-retail-114-v3-diverse`.
+The task asks the agent to cancel all pending orders for an existing customer.
+Original task instructions, policy, tools, and all 1,550 seed records are retained.
+The expanded snapshot adds 500 customers and 1,000 orders, for 3,050 records including the unchanged 50-product catalog.
+No new reward function or training runner was added.
+
+The added customers cover six domains and eight name-derived email formats, including initials, reversed names, underscores, and addresses with no numeric suffix.
+Numeric suffixes are optional random values rather than row indexes.
+All email addresses are unique across the original and added cohorts.
+These synthetic addresses are data only; no email is sent.
+The balanced email-domain and format quotas demonstrate coverage, not real-world frequency estimates.
+
+Address profiles and payment profiles are sampled without replacement to preserve all 452 source city/state/ZIP groups and the source payment-type counts.
+Names are recombined from the 30 first names and 30 last names already present in the seed.
+There are 383 distinct full-name combinations among the added customers.
+This adds combinations within known categories rather than new names, locations, or product types.
+
+All 1,000 added baskets are distinct product-and-option combinations absent from the seed, excluding IDs, prices, status, and item order from the novelty measure.
+Status, basket-size, and orders-per-customer quotas still match the seed exactly.
+Product-mix TVD is 4.6%.
+All 1,373 original-tool behavior probes pass, including cancellation, return, exchange, and rejected cancellation on non-pending orders.
+These are data and service-compatibility checks, not additional model attempts.
+
+Open `/benchmark.html#diversity` for the domain and format distributions and twelve selected customer/order examples.
+Click a customer name or order status to inspect its actual nested record.
+The examples are selected for coverage, not randomly sampled.
+The searchable database browser and downloadable original/expanded SQLite snapshots remain available.
+The page's headline statistics emphasize preservation, email variety, and basket variety; the existing official benchmark result remains in the execution section.
+
+The original baseline is reused only after exact input-data comparison with v2.
+A new expanded-condition rollout is recorded separately; inspect its report rather than treating a reused baseline or a replay as a fresh attempt.
+That fresh Grok rollout completed successfully with eight tool calls and zero tool errors, cancelling the correct two orders and refunding $1,317.93.
+It took 101.785 seconds and passed the existing official final-state check; both existing negative controls scored zero.
+The v1 and v2 snapshots remain unchanged, and the current page links v2 as the previous version.
+
+## Earlier version: generator v2
+
+The previous snapshot is `runs/benchmark-retail-114-v2`.
 The earlier cloning snapshot remains in `runs/benchmark-retail-114` and is selectable as **Expanded v1 (previous)** in the browser.
 Both versions contain 1,000 users, 2,000 orders, and the unchanged 50-product catalog.
 
@@ -174,7 +214,7 @@ The two run commands make fresh model calls with the explicitly selected backend
 
 Stop the existing service before manually binding its port, or use another port for that command.
 The installed service configuration is in `deploy/environmentexpander.service`.
-The current saved experiment is `runs/benchmark-retail-114-v2`; v1 is retained at `runs/benchmark-retail-114`.
+The current saved experiment is `runs/benchmark-retail-114-v3-diverse`; v2 and v1 remain in their earlier run directories.
 
 ## Limits and next step
 

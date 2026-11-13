@@ -120,7 +120,7 @@ class Entity(Model):
 class Recipe(Model):
     version: Literal[1] = 1
     name: str = "Expansion recipe"
-    backend: Literal["grok", "claude"] = "grok"
+    backend: Literal["grok", "claude", "gateway"] = "grok"
     seed: int = 0
     batch_size: int = Field(default=15, ge=1, le=100)
     max_attempts: int = Field(default=10, ge=1, le=100)

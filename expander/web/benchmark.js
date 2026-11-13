@@ -33,24 +33,18 @@ function check(label, pass, value) {
   return e;
 }
 function renderOverview() {
-  const p = evidence.preparation,
-    reports = Object.values(evidence.conditions).filter(
-      (r) => r.status === "complete",
-    );
+  const p = evidence.preparation;
   $("preserved").textContent =
     `${p.original_records_preserved.toLocaleString()} / ${p.original.total_records.toLocaleString()}`;
-  $("outcome").textContent = reports.length
-    ? `${reports.filter((r) => r.official_check.reward === 1).length} / ${reports.length} runs passed`
-    : "Running…";
-  $("controls").textContent = reports.length
-    ? `${reports.filter((r) => r.noop_control.reward === 0 && r.partial_control.reward === 0).length * 2} / ${reports.length * 2} rejected`
-    : "Waiting…";
   $("task-instruction").textContent = evidence.task.instruction;
   $("task-source").href =
     `https://github.com/sierra-research/tau-bench/blob/${evidence.task.revision}/tau_bench/envs/retail/tasks_test.py`;
   $("revision").textContent =
     `Upstream revision ${evidence.task.revision.slice(0, 12)} · Retail test #${evidence.task.index}`;
   $("expansion-method").textContent = p.method;
+  if (p.baseline_reused_from)
+    $("rollout-provenance").textContent =
+      "1 original benchmark task · Original rollout reused after exact data comparison · Expanded rollout recorded separately";
   const chart = $("size-chart");
   chart.replaceChildren();
   const legend = node("div", "legend");
@@ -450,10 +444,145 @@ $("db-next").addEventListener("click", () => {
   loadDatabase();
 });
 $("close-record").addEventListener("click", () => $("record-dialog").close());
+function renderDiversity(q) {
+  const cohorts = q.customer_diversity,
+    added = cohorts.generated;
+  const paymentNames = {
+    credit_card: "Credit card",
+    gift_card: "Gift card",
+    paypal: "PayPal",
+  };
+  $("identity-coverage").textContent =
+    `${added.email_domain_count} domains · ${added.email_format_count} formats`;
+  $("basket-coverage").textContent =
+    `${q.distinct_generated_baskets.toLocaleString()} / ${q.generated_orders.toLocaleString()}`;
+  $("diversity-scope").textContent = q.diversity_scope;
+  $("profile-metrics").replaceChildren(
+    metric(
+      "Full-name combinations",
+      added.distinct_full_names,
+      `${added.distinct_first_names} first names, ${added.distinct_last_names} last names`,
+    ),
+    metric(
+      "Geographic groups",
+      added.geographic_groups,
+      "City, state, and ZIP kept together",
+    ),
+    metric(
+      "Payment types",
+      Object.keys(added.payment_types).length,
+      Object.keys(added.payment_types)
+        .map((type) => paymentNames[type] || type)
+        .join(", "),
+    ),
+    metric(
+      "Emails without numbers",
+      `${added.without_numeric_suffix} / ${added.users}`,
+      `${added.duplicate_emails} repeated addresses; ${added.invalid_emails} invalid`,
+    ),
+  );
+  for (const [id, field] of [
+    ["domain-chart", "email_domains"],
+    ["format-chart", "email_formats"],
+  ]) {
+    const host = $(id),
+      legend = node("div", "legend");
+    host.replaceChildren();
+    for (const [index, label] of [
+      "Original customers",
+      "Added customers",
+    ].entries()) {
+      const entry = node("span");
+      entry.append(
+        node("i", index ? "green" : ""),
+        document.createTextNode(label),
+      );
+      legend.append(entry);
+    }
+    host.append(legend);
+    const distributions = {};
+    for (const [label, cohort] of Object.entries(cohorts)) {
+      distributions[label] = { ...cohort[field] };
+      if (field === "email_formats" && cohort.other_email_formats)
+        distributions[label].other = cohort.other_email_formats;
+    }
+    for (const value of [
+      ...new Set(Object.values(distributions).flatMap((d) => Object.keys(d))),
+    ].sort()) {
+      const row = node("div", "chart-row"),
+        bars = node("div", "bars");
+      row.append(node("span", "", value));
+      for (const [index, label] of ["original", "generated"].entries()) {
+        const count = distributions[label][value] || 0;
+        const share = cohorts[label].users ? count / cohorts[label].users : 0;
+        const barRow = node("div", "bar-row"),
+          bar = node("div", `bar ${index ? "expanded" : ""}`);
+        bar.style.width = `${share * 75}%`;
+        barRow.append(
+          bar,
+          node("span", "", `${count} · ${(share * 100).toFixed(1)}%`),
+        );
+        bars.append(barRow);
+      }
+      row.append(bars);
+      host.append(row);
+    }
+  }
+  const table = node("table"),
+    heading = node("tr"),
+    head = node("thead"),
+    body = node("tbody");
+  for (const label of [
+    "Customer · inspect",
+    "Email",
+    "Format",
+    "Location",
+    "Order · inspect",
+    "Basket",
+  ])
+    heading.append(node("th", "", label));
+  head.append(heading);
+  for (const example of q.diversity_examples) {
+    const row = node("tr"),
+      user = node("td"),
+      order = node("td");
+    const userLink = node(
+      "button",
+      "record-link",
+      example.name || example.user_id,
+    );
+    userLink.addEventListener("click", () =>
+      inspectRecord(example.user_id, "expanded", "users"),
+    );
+    user.append(userLink);
+    const orderLink = node("button", "record-link", example.status);
+    orderLink.addEventListener("click", () =>
+      inspectRecord(example.order_id, "expanded", "orders"),
+    );
+    order.append(orderLink);
+    const basket = example.items
+      .map((item) => `${item.name} (${Object.values(item.options).join(", ")})`)
+      .join("; ");
+    const basketCell = node("td", "", basket);
+    basketCell.title = basket;
+    row.append(
+      user,
+      node("td", "", example.email),
+      node("td", "", example.email_format),
+      node("td", "", [example.city, example.state].filter(Boolean).join(", ")),
+      order,
+      basketCell,
+    );
+    body.append(row);
+  }
+  table.append(head, body);
+  $("diversity-examples").replaceChildren(table);
+}
 async function loadQuality() {
   try {
     const q = await api("/quality");
     const version = q.generation?.version || 1;
+    renderDiversity(q);
     const healthy =
       q.preservation_rate === 1 &&
       q.relationship_violation_totals.expanded === 0 &&
@@ -546,10 +675,13 @@ async function loadQuality() {
         host = $("version-chart");
       host.replaceChildren();
       const legend = node("div", "legend");
-      for (const label of ["Cloning v1", "Catalog generation v2"]) {
+      for (const [index, label] of [
+        "Previous snapshot",
+        `Current v${version}`,
+      ].entries()) {
         const e = node("span");
         e.append(
-          node("i", label.endsWith("v2") ? "green" : ""),
+          node("i", index ? "green" : ""),
           document.createTextNode(label),
         );
         legend.append(e);
@@ -576,14 +708,14 @@ async function loadQuality() {
         host.append(row);
       }
       $("version-note").textContent =
-        `Shared tracking IDs: ${previous.tracking.expanded.identifiers_shared_across_orders} in v1; ${q.tracking.expanded.identifiers_shared_across_orders} in v2. Both snapshots are retained. The original benchmark rollout is reused after exact baseline-data equality verification; the v2 expanded rollout is fresh.`;
-      if (!$("db-condition").querySelector('option[value="previous"]'))
-        $("db-condition").append(node("option", "", "Expanded v1 (previous)"));
-      const opt = $("db-condition").lastElementChild;
-      if (!opt.value || opt.value === "Expanded v1 (previous)")
+        `Shared tracking IDs: ${previous.tracking.expanded.identifiers_shared_across_orders} previously; ${q.tracking.expanded.identifiers_shared_across_orders} currently. Both snapshots are retained. Rollout provenance is recorded with each run.`;
+      if (!$("db-condition").querySelector('option[value="previous"]')) {
+        const opt = node("option", "", "Expanded (previous)");
         opt.value = "previous";
+        $("db-condition").append(opt);
+      }
       $("db-condition").querySelector('option[value="expanded"]').textContent =
-        "Expanded v2 (current)";
+        `Expanded v${version} (current)`;
     }
     const host = $("status-chart"),
       legend = node("div", "legend");
