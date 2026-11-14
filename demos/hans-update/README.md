@@ -1,44 +1,67 @@
-# Hans update demo
+# Local research walkthrough for Hans
 
-Open [the standalone demo](dist/index.html) directly in a browser.
-It works offline and embeds the actual November 13 retail/airline additions, reports and selected tasks.
-The separate [frozen run ZIP](dist/frozen-evidence.zip) contains the full original and expanded state plus generation logs and source license.
+Open <https://test.matusha.xyz>.
+The application runs on Matt's machine at `127.0.0.1:8767`, behind a dedicated Cloudflare Tunnel.
+The website is served locally and does not depend on ChatGPT Sites.
+Use `test.matusha.xyz` for this project's tunnel hosting.
 
-The [hosted copy](https://environmentexpander-hans-nov13.mokner879362.chatgpt.site) is private to Matt, suitable for presenting over screen sharing.
-Send the HTML file to Hans if he needs to explore it independently; no server, login or model key is required for the file.
-The ZIP remains a separate file when sharing offline.
+## Walkthrough
 
-## Two-minute walkthrough
+1. **Generated environments:** inspect DeepSeek-written customers and their linked orders or reservations, search the full cohort, and run actual Python data checks against unmodified or deliberately damaged copies.
+2. **Rollouts and evaluation:** execute scripted direct/PTC actions through the real retail adapter and upstream tools, inspect state/reset checks, and reject fabricated success or unauthenticated cancellation.
+3. **Training framework:** inspect the TRL/verl decision, SFT versus GRPO requirements, episode contract, implementation status and proposed configuration.
+4. **Sandbox and limits:** execute fixed interpreter controls and inspect the real restricted Docker command-builder output.
+5. **Dataset admission:** exercise actual review, fresh-solver, artifact-binding and split checks with clearly labeled synthetic metadata controls.
+6. **Code and evidence:** inspect the implementation and validation receipts, plus recorded model-written rental programs and downloadable generation artifacts.
 
-1. Start on Retail and select Maya Patel, then select another customer.
-2. Follow an order's basket, payment and refund, and expand its complete record.
-3. Switch to Airline and inspect a reservation's fare, passenger fees and linked flight.
-4. Run the browser checks on unmodified data, then remove $1 from a payment and rerun.
-5. Break a customer link and rerun to show a different rejection.
-6. Explain the remaining review, reference testing and trainer integration steps.
+The customer browser uses stable fictional email substitutions with varied providers and name-derived formats.
+These substitutions appear consistently in the list, search, details and customer JSON.
+The page labels this presentation change; downloaded frozen artifacts and data validation retain the original generated records.
+Generation is stopped while customer quality is revised.
 
-This is an evidence explorer, not a live model solver.
-The browser executes checks on the recorded additions and deliberately damaged copies.
-The Python build separately verifies all 40 frozen file hashes, recomputes state digests, reruns custom audits, and compares every original row with expanded state.
-The generation reports retain upstream schema validation and the explicit pending human-review status.
-No task success, official benchmark result or trained weights are claimed for these new environments.
+The newer generated environments remain pending human approval and separate reference-model testing.
+Live rollout controls use the earlier derived original tau-bench scenario and scripted actions, not model-generated attempts against the pending-review environments.
+The sandbox worker and trainer execution remain pending; the demo shows the implemented interpreter and tested container command builder.
+No public endpoint accepts arbitrary code, calls a model, launches a container or modifies the recorded datasets.
 
-## Rebuild
+## Run locally
 
-From the repository root, with the original ignored run still present:
+From the repository root:
+
+```sh
+.venv/bin/python demos/hans-update/serve.py --port 8767
+```
+
+The default source is `runs/deepseek-envs-20261113-1000`.
+While the larger batch is incomplete, the page reports accepted progress and shows the last completed pilot with an explicit label.
+When a domain finishes, the page switches to its completed larger dataset.
+Use `--source` to select another completed run.
+The gateway pilot and original retail adapter demonstration also require their existing artifacts under `runs/`.
+
+Persistent services are defined in `deploy/environmentexpander-demo.service` and `deploy/environmentexpander-demo-tunnel.service`.
+The tunnel configuration and credentials live outside the repository under `~/.config/environmentexpander/cloudflared/`.
+The tunnel routes `test.matusha.xyz` to `http://127.0.0.1:8767`.
+
+```sh
+systemctl --user status environmentexpander-demo environmentexpander-demo-tunnel
+journalctl --user -u environmentexpander-demo -n 50
+```
+
+## Freeze and package
+
+After both domains complete, create the checked evidence archive:
 
 ```sh
 .venv/bin/python demos/hans-update/build.py
 ```
 
-Alternatively extract `dist/frozen-evidence.zip` to a new directory and pass it as `--source`.
-The source template is `src/index.html`; `dist/index.html` is the generated standalone artifact.
-The hosting identity is preserved in `.openai/hosting.json`.
-The Site source mirror is prepared separately from this repository and contains the same demo build.
+The packager verifies all manifest hashes, recomputes state digests, reruns custom audits and checks that expanded state equals original plus additions.
+It writes `dist/frozen-evidence.zip` for preservation in GitHub.
+The archive includes databases, additions, generation attempts, accepted checkpoints, validation, tasks, tools, policies, runtime versions and source licenses.
+Extract it to restore the recorded data on another machine.
 
 ## Design
 
-The page uses an off-white research-workbench layout, green validation states, and large readable records.
-The sequence is generated records, executable negative controls, the training path, then downloadable evidence.
-Domain switching, customer selection and record expansion keep the presentation focused on actual data.
-Motion is limited to record changes and control feedback, and respects reduced-motion preferences.
+A restrained research workbench puts generated data, runnable checks and implementation status in separate navigable views.
+Customer selection, trace expansion and direct/PTC comparisons connect each claim to inspectable data or code.
+The layout adapts to desktop and mobile and respects reduced-motion preferences.

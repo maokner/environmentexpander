@@ -2,6 +2,7 @@
 
 import json
 import os
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -10,6 +11,49 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 class NoRedirects(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+def read_stream(response):
+    """Collect structured content, discarding reasoning deltas and bounding SSE bytes."""
+    content, content_bytes, received = [], 0, 0
+    model = usage = finish = None
+    while True:
+        line = response.readline(262145)
+        if not line:
+            break
+        received += len(line)
+        if len(line) > 262144 or received > 64_000_000:
+            raise ValueError("Gateway stream exceeded the size limit")
+        if not line.startswith(b"data:"):
+            continue
+        payload = line[5:].strip()
+        if payload == b"[DONE]":
+            break
+        try:
+            event = json.loads(payload)
+            if event.get("error"):
+                raise ValueError("Gateway stream reported an error")
+            model = event.get("model") or model
+            usage = event.get("usage") or usage
+            choices = event.get("choices") or []
+            if choices:
+                choice = choices[0]
+                finish = choice.get("finish_reason") or finish
+                text = (choice.get("delta") or {}).get("content")
+                if text is not None:
+                    if not isinstance(text, str):
+                        raise ValueError("Gateway stream returned invalid content")
+                    content_bytes += len(text.encode())
+                    if content_bytes > 2_000_000:
+                        raise ValueError("Gateway response exceeded the size limit")
+                    content.append(text)
+        except (json.JSONDecodeError, UnicodeDecodeError, AttributeError, KeyError, TypeError):
+            raise ValueError("Gateway returned an invalid stream") from None
+    return {
+        "model": model,
+        "usage": usage,
+        "choices": [{"finish_reason": finish, "message": {"content": "".join(content)}}],
+    }
 
 
 def generate(prompt, output_model, timeout):
@@ -42,6 +86,14 @@ def generate(prompt, output_model, timeout):
         "response_format": {"type": "json_object"},
         "max_tokens": max_tokens,
     }
+    thinking = os.environ.get("EXPANDER_GATEWAY_THINKING", "").strip()
+    if thinking:
+        if thinking not in {"enabled", "disabled"}:
+            raise ValueError("EXPANDER_GATEWAY_THINKING must be enabled or disabled")
+        body["thinking"] = {"type": thinking}
+    streaming = os.environ.get("EXPANDER_GATEWAY_STREAM", "0") == "1"
+    if streaming:
+        body.update(stream=True, stream_options={"include_usage": True})
     request = Request(
         base_url + "/chat/completions",
         data=json.dumps(body).encode(),
@@ -54,16 +106,21 @@ def generate(prompt, output_model, timeout):
     )
     try:
         with build_opener(NoRedirects()).open(request, timeout=timeout) as response:
-            raw = response.read(2_000_001)
+            if streaming:
+                envelope = read_stream(response)
+                raw = b""
+            else:
+                raw = response.read(2_000_001)
     except HTTPError as exc:
         # Upstream error bodies can contain credentials or request headers.
         raise ValueError(f"Gateway request failed with HTTP {exc.code}") from None
-    except (URLError, TimeoutError, OSError):
+    except (URLError, TimeoutError, OSError, HTTPException):
         raise ValueError("Gateway connection failed or timed out") from None
     if len(raw) > 2_000_000:
         raise ValueError("Gateway response exceeded the size limit")
     try:
-        envelope = json.loads(raw)
+        if not streaming:
+            envelope = json.loads(raw)
         choice = envelope["choices"][0]
         if choice.get("finish_reason") != "stop":
             raise ValueError("Gateway generation did not finish normally; no result was accepted")
@@ -81,4 +138,10 @@ def generate(prompt, output_model, timeout):
     return result, {
         "modelUsage": {envelope.get("model") or model: {"modelCalls": 1}},
         "usage": envelope.get("usage"),
+        "generation_settings": {
+            "model": model,
+            "max_tokens": max_tokens,
+            "stream": streaming,
+            "thinking": thinking or "provider_default",
+        },
     }

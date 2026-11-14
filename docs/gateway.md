@@ -66,3 +66,12 @@ The saved recipe's `backend` controls model calls during a build.
 The next dataset milestone is varied tasks with independently checked outcomes, scenario-level train/dev/test separation, and reconstructible initial states.
 Passing teacher trajectories can become supervised examples after review and conversion to the chosen training format.
 RL additionally needs a resettable episode interface and fresh rollouts from the policy being trained.
+
+## Long structured responses
+
+Set `EXPANDER_GATEWAY_STREAM=1` to receive server-sent event responses from the same gateway and model.
+The scaled two-domain runner enables streaming to avoid waiting for a complete large response before the gateway sends data.
+The adapter discards reasoning deltas, collects only structured content, preserves returned usage and requires a normal `stop` before validating the final JSON.
+Incomplete or length-limited streams do not publish accepted output.
+Streamed wire bytes and collected content have separate size limits.
+No provider or model fallback is used.

@@ -26,7 +26,46 @@ Skip the clone and environment creation if those paths already exist.
 The generator checks that the imported domain schema belongs to the requested clean source checkout and records its revision.
 Domain imports are serialized because the upstream package initializer imports both domains through a registry.
 
-## Generate a review batch
+## Generate the larger batch
+
+The scalable runner targets 1,000 new customers in each domain.
+Retail adds 2,000 orders; airline adds 1,000 flights and 1,000 reservations.
+Both retain every original source record and the selected unchanged source tasks.
+These are 6,000 added records across two domain datasets, pending human review and later solver checks.
+
+Configure the gateway using the instructions below, then run:
+
+```sh
+runs/tau2-venv/bin/python -m expander.tau_batch --checkout runs/tau2-upstream --output runs/deepseek-envs-20261113-1000 --customers 1000 --workers-per-domain 8
+```
+
+The runner uses ten customers per batch and at most eight concurrent generation calls per domain.
+It validates proposed additions against the latest accepted state before committing a batch.
+Accepted checkpoints let the same command resume after an interruption without repeating accepted model calls.
+Resume rejects a changed upstream revision, source state, domain, batch count or per-batch count.
+Rejected proposals and feedback remain alongside successful batches.
+Retry prompts include the rejected proposal so the model can correct its actual error.
+Schemas that fail before a validated response is returned may leave only an error receipt.
+No accepted record is silently repaired.
+
+The retail prompt rotates the catalog beyond the first ten batches and includes previously used relevant baskets to avoid repetition.
+Customer quality is checked before each batch can be accepted.
+Email addresses must be syntactically valid and unique across the entire run.
+Placeholder domains such as example.com, example.org, example.net and their subdomains are rejected.
+Ten-customer batches require at least four domains, no domain above 40%, and at least three distinct name-derived email formats.
+Smaller batches require a different domain per customer and up to three formats.
+Full names must be unique across the run even when ZIP codes differ.
+Failed quality checks feed the existing reject-and-retry flow; the pipeline never rewrites model output to pass.
+Start a fresh output directory for the revised pipeline because old placeholder-email checkpoints do not satisfy these checks.
+Use fictional contact fields only; generation does not send or verify email.
+The model still writes customer identities, addresses, baskets, histories, flights, prices and related records.
+Known generated identities are supplied as exclusions, and full-name uniqueness is enforced separately.
+
+A final manifest freezes file-byte hashes and runtime versions after both domains pass combined validation.
+Progress is published under each domain's `progress.json` for the local demo.
+No reference solver, known-solution replay or training runs as part of generation.
+
+## Generate a small review batch
 
 Configure the gateway with [the gateway instructions](gateway.md).
 The larger output allowance accommodates complete linked records and the model's reasoning tokens.
@@ -45,7 +84,8 @@ The model chooses the new identities, addresses, emails, histories, baskets, pri
 Names, prices, and substantive records are not supplied by a deterministic expansion algorithm.
 ID namespaces and source examples constrain the output to avoid collisions and unsupported schema changes.
 
-Up to three attempts are allowed per batch.
+Up to five attempts are allowed per batch invocation.
+Accepted checkpoints survive a resumed invocation.
 Failed semantic proposals and their diagnostic reports are retained, and validation feedback is sent back to the same selected model.
 Accepted records are not silently repaired.
 Schema-invalid responses can fail before a complete proposal is retained.

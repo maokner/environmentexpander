@@ -1,51 +1,506 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>EnvironmentExpander | Since Wednesday</title>
-<meta name="description" content="Inspect real DeepSeek-generated retail and airline environments, their linked records, and the checks that protect them.">
-<style>
-:root{color-scheme:light;--ink:#172923;--muted:#637069;--paper:#f7f8f3;--line:#dce1d8;--accent:#246a4d;--pale:#e9efe5;--warn:#805315;--radius:12px;font-family:Arial,Helvetica,sans-serif;font-size:16px;background:var(--paper);color:var(--ink)}*{box-sizing:border-box}body{margin:0}button,a,select{touch-action:manipulation}button,select{font:inherit}button,a{transition:background .16s,color .16s,transform .16s}button{cursor:pointer}a{color:inherit;text-underline-offset:4px}button:focus-visible,a:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #429a72;outline-offset:4px}button:disabled{opacity:.65;cursor:wait}.shell{max-width:1240px;margin:0 auto;padding:0 42px}header{display:flex;align-items:center;justify-content:space-between;gap:20px;min-height:86px;border-bottom:1px solid var(--line)}.brand{font-size:18px;font-weight:700;text-decoration:none;letter-spacing:-.6px}.brand span{display:inline-grid;place-items:center;background:var(--ink);color:var(--paper);height:32px;width:32px;margin-right:10px;border-radius:50%;font-family:Georgia,serif;font-size:24px}nav{display:flex;gap:24px;font-size:13px}nav a{text-decoration:none}.intro{padding:64px 0 38px;display:grid;grid-template-columns:1.2fr .8fr;gap:70px;align-items:end}.eyebrow,.label{font-size:11px;font-weight:700;letter-spacing:1.7px;text-transform:uppercase}.eyebrow{color:var(--accent);margin:0 0 18px}h1{font-family:Georgia,'Times New Roman',serif;font-weight:400;letter-spacing:-2.7px;font-size:clamp(44px,5.2vw,68px);line-height:1.04;margin:0 0 22px}h1 em{color:var(--accent);font-style:normal}p{line-height:1.6}.intro p{max-width:510px;color:var(--muted);font-size:16px;margin:0}.intro-note{border-left:2px solid var(--accent);padding:2px 0 2px 22px}.intro-note p{font-size:14px;margin:10px 0 0}.intro-note a{font-size:12px}.progress{display:grid;grid-template-columns:repeat(4,1fr);gap:20px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:22px 0;margin-bottom:48px}.progress strong{display:block;font-size:13px;margin-bottom:7px}.progress small{color:var(--muted);font-size:12px}.dot{display:inline-block;height:7px;width:7px;border-radius:50%;background:var(--accent);margin-right:8px}.dot.pending{background:#b3b9af}.worktop{display:flex;align-items:center;justify-content:space-between;gap:20px;margin-bottom:20px}h2{font:400 30px Georgia,serif;letter-spacing:-.8px;margin:0}.tabs{display:flex;gap:4px;padding:4px;border:1px solid var(--line);border-radius:8px}.tabs button{border:0;background:transparent;padding:10px 22px;border-radius:5px;font-size:13px;font-weight:700;color:var(--muted)}.tabs button[aria-pressed=true]{background:var(--ink);color:white}.workspace{background:white;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}.scopebar{display:flex;justify-content:space-between;gap:16px;padding:18px 24px;background:var(--pale);font-size:12px;line-height:1.5}.scopebar strong{font-weight:700}.scopebar .pending-label{color:var(--warn)}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;padding:26px 28px;border-bottom:1px solid var(--line)}.metrics .label{font-size:10px;color:var(--muted);letter-spacing:1.2px}.metrics strong{display:block;font-size:30px;font-weight:400;letter-spacing:-1px;margin:8px 0}.bar{height:5px;width:100%;background:#e4e9df;border-radius:4px;overflow:hidden;margin-bottom:7px}.bar span{display:block;height:100%;background:var(--accent)}.metrics small{font-size:11px;color:var(--muted)}.explorer{display:grid;grid-template-columns:265px 1fr;min-height:410px}.customers{border-right:1px solid var(--line);padding:22px 0;background:#fcfcfa}.customers>p{padding:0 22px;margin:0 0 14px;color:var(--muted)}.customers button{display:block;width:100%;text-align:left;border:0;border-left:3px solid transparent;background:transparent;padding:14px 20px;color:var(--ink)}.customers button[aria-pressed=true]{background:var(--pale);border-left-color:var(--accent)}.customers button:hover{background:#f0f3ec}.customers strong{display:block;font-size:14px;margin-bottom:5px;font-weight:500}.customers small{font-size:11px;color:var(--muted)}.customer-detail{padding:27px 30px;min-width:0}.customer-heading{display:flex;justify-content:space-between;gap:18px;align-items:center}.customer-heading h3{font:400 26px Georgia,serif;margin:0 0 7px}.customer-heading p{color:var(--muted);font-size:13px;margin:0 0 20px;overflow-wrap:anywhere}.text-button{background:transparent;border:0;padding:6px 0;font-size:12px;text-decoration:underline;text-underline-offset:4px;color:var(--accent)}.record{padding:20px 0;border-top:1px solid var(--line);animation:appear .24s ease}.recordtop{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:13px}.record-id{font-family:monospace;font-size:12px;color:var(--muted)}.status{font-size:11px;background:var(--pale);padding:5px 9px;border-radius:4px;text-transform:capitalize}.status.cancelled{color:var(--warn);background:#f6eee1}.items{display:flex;flex-wrap:wrap;gap:10px 22px;margin:15px 0}.item{font-size:13px;min-width:120px;flex:1}.item small{display:block;color:var(--muted);font-size:11px;margin:5px 0}.ledger{display:flex;gap:18px;flex-wrap:wrap;font-size:12px;color:var(--muted);padding:10px 0 0}.ledger strong{color:var(--ink);font-weight:500}.record details{margin-top:12px}.record summary,details summary{cursor:pointer;font-size:12px;color:var(--accent)}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f1f3ed;border-radius:6px;padding:16px;font-size:11px;line-height:1.6;max-height:350px;overflow:auto}section.block{padding:54px 0;border-bottom:1px solid var(--line)}.section-head{display:flex;gap:30px;justify-content:space-between;align-items:start;margin-bottom:24px}.section-head p{max-width:470px;margin:0;color:var(--muted);font-size:14px}.validation-grid{display:grid;grid-template-columns:1fr 1fr;gap:48px}.checkrow{display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid var(--line);padding:13px 0;font-size:13px}.checkrow span:last-child{color:var(--accent);font-size:12px}.checkrow.failed span:last-child{color:#ab3f25}.testbench{background:var(--pale);padding:26px;border-radius:8px}.testbench h3{font-size:16px;margin:0 0 8px}.testbench p{font-size:13px;margin:0 0 18px;color:var(--muted)}.testbench label{display:block;font-size:12px;margin-bottom:9px}.testbench select{width:100%;background:white;border:1px solid #c9d3c2;border-radius:5px;padding:10px;color:var(--ink);font-size:13px}.primary{border:0;background:var(--ink);color:white;padding:12px 18px;border-radius:5px;font-weight:700;font-size:12px}.primary:hover{background:var(--accent);transform:translateY(-1px)}.actions{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:17px}.test-output{margin-top:18px;font-size:13px;font-weight:700}.test-output small{font-size:12px;font-weight:400;display:block;margin-top:8px;line-height:1.6}.test-output.fail{color:#a43c20}.test-output.pass{color:var(--accent)}.limitations{font-size:12px;color:var(--muted);line-height:1.7;margin-top:18px}.flow{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line);margin-top:28px}.flow>div{padding:22px 24px 0 0}.flow b{font-size:12px;color:var(--accent)}.flow h3{font-size:15px;font-weight:500;margin:12px 0 9px}.flow p{font-size:12px;color:var(--muted);margin:0}.evidence{display:grid;grid-template-columns:1fr 1fr;gap:48px}.evidence p{font-size:14px;color:var(--muted);margin-top:0}.evidence a,.download{font-size:12px}.hash{font:11px monospace;color:var(--muted);overflow-wrap:anywhere;line-height:1.8}.artifact-row{display:flex;justify-content:space-between;gap:15px;padding:13px 0;border-bottom:1px solid var(--line);font-size:13px}.artifact-row button{border:0;background:transparent;color:var(--accent);padding:0;font-size:12px;text-decoration:underline}.footer{padding:28px 0 40px;display:flex;justify-content:space-between;gap:22px;font-size:11px;color:var(--muted)}dialog{border:1px solid var(--line);border-radius:12px;max-width:760px;width:calc(100% - 32px);color:var(--ink);padding:24px}dialog::backdrop{background:#10261c66}dialog .modal-head{display:flex;justify-content:space-between;align-items:center;gap:20px}dialog h3{font:400 24px Georgia,serif;margin:0}dialog pre{max-height:65vh}dialog button{background:var(--pale);border:0;border-radius:5px;padding:9px 14px}.route{font:400 27px Georgia,serif;margin:14px 0 5px}.muted{color:var(--muted)}@keyframes appear{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}@media(max-width:800px){.shell{padding:0 22px}.intro{grid-template-columns:1fr;gap:25px;padding:40px 0 30px}.intro-note{max-width:550px}.progress{grid-template-columns:1fr 1fr;gap:24px;margin-bottom:32px}.validation-grid,.evidence{grid-template-columns:1fr;gap:25px}.explorer{grid-template-columns:1fr}.customers{border-right:0;border-bottom:1px solid var(--line);display:flex;overflow-x:auto;padding:0}.customers>p{display:none}.customers button{min-width:160px;border-left:0;border-bottom:3px solid transparent;padding:16px}.customers button[aria-pressed=true]{border-left:0;border-bottom-color:var(--accent)}.flow{grid-template-columns:1fr 1fr;gap:20px}.scopebar{flex-direction:column;gap:5px}.metrics{padding:22px;gap:16px}.customer-detail{padding:24px 22px}.metrics strong{font-size:26px}.section-head{display:block}.section-head p{margin-top:15px}.worktop{align-items:start}h2{font-size:26px}.tabs button{padding:9px 14px}nav{gap:16px}nav a:first-child{display:none}}@media(max-width:440px){.brand{font-size:15px}.brand span{margin-right:5px}.intro h1{font-size:45px}.worktop{flex-direction:column;gap:18px}.metrics{gap:12px;padding:20px 16px}.metrics .label{font-size:9px;letter-spacing:.5px}.metrics strong{font-size:23px}.metrics small{font-size:10px}.customer-heading{display:block}.footer{flex-direction:column}.flow{gap:16px}.flow>div{padding-right:0}nav a{font-size:11px}.intro p{font-size:14px}.shell{padding:0 18px}}
-</style>
-</head>
-<body><div class="shell">
-<header><a class="brand" href="#"><span>e.</span>EnvironmentExpander</a><nav aria-label="Page sections"><a href="#checks">Validation</a><a href="#training">Training path</a><a href="#evidence">Evidence ↗</a></nav></header>
-<main>
-<section class="intro"><div><p class="eyebrow">November 11 → 13, 2026 · Research update</p><h1>Since Wednesday.<br><em>Two real expansions.</em></h1><p>DeepSeek Flash generated linked retail and airline records. Explore what it added, inspect the accounting, and try breaking a check.</p></div><aside class="intro-note"><span class="label">The direction from Hans</span><p>Generate data through the gateway. Reuse an existing training framework.</p><a href="https://notes.granola.ai/d/514e3b79-b4a8-4d93-a58d-3f10b4299f4e" target="_blank" rel="noreferrer">Wednesday, 4:33 PM · transcript 2:38 and 13:23 ↗</a></aside></section>
-<div class="progress" aria-label="Pipeline progress"><div><strong><i class="dot"></i>Generated</strong><small>DeepSeek Flash · 6 batches</small></div><div><strong><i class="dot"></i>Code checks passed</strong><small>Schema, links, payments, preservation</small></div><div><strong><i class="dot pending"></i>Human review pending</strong><small>Environments have not been approved</small></div><div><strong><i class="dot pending"></i>Solver & training pending</strong><small>No task success or learning claim</small></div></div>
-<section id="explore"><div class="worktop"><div><p class="eyebrow">01 / Inspect the generated data</p><h2>Follow the records.</h2></div><div class="tabs" role="group" aria-label="Environment"><button id="retail-tab" aria-pressed="true">Retail</button><button id="airline-tab" aria-pressed="false">Airline</button></div></div>
-<div class="workspace"><div class="scopebar"><strong id="cohort-description"></strong><span class="pending-label">Pilot expansion · awaiting review</span></div><div id="metrics" class="metrics" aria-label="Original and expanded record counts"></div><div class="explorer"><aside id="customers" class="customers" aria-label="Generated customers"></aside><div id="customer-detail" class="customer-detail" aria-live="polite"></div></div></div>
-<p class="limitations" id="cohort-limit"></p></section>
-<section id="checks" class="block"><div class="section-head"><div><p class="eyebrow">02 / Check it yourself</p><h2>Good records pass.<br>Broken records fail.</h2></div><p>The explorer reruns linkage and accounting checks on the embedded records. Change a copy below to see a real failure. Saved schema and full-state checks are separate evidence.</p></div><div class="validation-grid"><div><div id="checks-list"></div><p class="limitations">Build-time Python checks also verified all frozen file hashes, exact original-record preservation, and equality of the expanded state to original + additions. Upstream schema validation passed in the generation run.</p><details><summary>What this does and does not prove</summary><p class="limitations">Passing these checks establishes consistency within the pilot contract. It does not establish realistic addresses, task solvability, harder tasks, or training readiness. Browser checks cover links and accounting; the downloadable reports record the wider Python and upstream schema checks.</p></details></div><div class="testbench"><h3>Try a negative control</h3><p>These changes only affect a temporary copy. The recorded artifacts stay intact.</p><label for="fault">Choose input to validate</label><select id="fault"><option value="none">Original generated records</option><option value="payment">Remove $1 from a payment</option><option value="link">Break a customer-to-record link</option></select><div class="actions"><button class="primary" id="validate">Run browser checks</button><button class="text-button" id="reset-check">Reset</button></div><div id="test-output" class="test-output" role="status" aria-live="polite">Ready to validate the retail additions.</div></div></div></section>
-<section id="training" class="block"><div class="section-head"><div><p class="eyebrow">03 / Reuse the training stack</p><h2>An integration path.<br>No custom trainer.</h2></div><p>Use the lab's maintained trainer if available. <a href="https://huggingface.co/docs/trl/sft_trainer" target="_blank" rel="noreferrer">TRL</a> is the provisional choice for supervised fine-tuning, then GRPO. The local adapter and admission checks have CPU-only tests; no weights have been trained.</p></div><div class="flow"><div><b>01 · IMPLEMENTED</b><h3>Generate + validate</h3><p>Gateway adapter and additive expansions for two domains from the maintained tau repository.</p></div><div><b>02 · REQUIRED NEXT</b><h3>Review + freeze</h3><p>Approval evidence binds the database, scenario, tools, policy and verifier. Changes invalidate it.</p></div><div><b>03 · NOT RUN</b><h3>Replay + fresh solver</h3><p>First check the known solution, then test a separate model on fresh state. Keep both verdicts.</p></div><div><b>04 · PLAN ONLY</b><h3>Connect a trainer</h3><p>Finish the isolated worker, benchmark adapter and token masks before SFT or RL.</p></div></div><p class="limitations">The tested local rollout adapter uses the older original tau-bench derived retail scenario. It does not yet run the two newer environments above. AppWorld remains a candidate; the environment generator uses the maintained tau source pinned below.</p></section>
-<section id="evidence" class="block"><div class="section-head"><div><p class="eyebrow">04 / Inspect the evidence</p><h2>The records behind the demo.</h2></div><p>All examples on this page come from the November 13 run. No model calls occur in the browser. The page works offline; the ZIP is a separate download.</p></div><div class="evidence"><div><p id="source-note"></p><div class="hash" id="hashes"></div><div class="actions"><a class="primary" href="frozen-evidence.zip" download style="text-decoration:none">Download frozen run ↓</a><button class="text-button" id="download-page">Save this page for offline use ↓</button></div><p class="limitations">The frozen run includes original and expanded databases, generated additions, source tasks, tools, policies, generation logs, validation reports, and source license.</p></div><div id="artifacts"></div></div></section>
-</main><footer class="footer"><span>EnvironmentExpander · Data generation and training integration review</span><a href="https://github.com/maokner/environmentexpander" target="_blank" rel="noreferrer">Source and reproduction ↗</a></footer></div>
-<dialog id="inspect"><div class="modal-head"><h3 id="inspect-title">Record</h3><button id="close-inspect" aria-label="Close record inspector">Close</button></div><pre id="inspect-json"></pre></dialog>
-<script>
-const evidence=/*__EVIDENCE__*/{};
-let domain='retail';
-const $=id=>document.getElementById(id), money=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n), cents=n=>Math.round(Number(n)*100), pretty=v=>JSON.stringify(v,null,2);
-function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
-function openRecord(title,value){$('inspect-title').textContent=title;$('inspect-json').textContent=pretty(value);$('inspect').showModal()}
-function details(label,value){const d=el('details');d.append(el('summary',label),el('pre',pretty(value)));return d}
-function download(name,content,type='application/json'){const url=URL.createObjectURL(new Blob([content],{type})),a=el('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
-function artifact(label,value,name){const row=el('div',undefined,'artifact-row'),button=el('button','Download ↓');row.append(el('span',label),button);button.onclick=()=>download(name,pretty(value));return row}
-function browserChecks(data){const a=data.additions, table=domain==='retail'?'orders':'reservations', checks={links:[],payments:[],references:[]}, check=(kind,condition,message)=>{if(!condition)checks[kind].push(message)};
-for(const [uid,u] of Object.entries(a.users)){const owned=Object.keys(a[table]).filter(id=>a[table][id].user_id===uid).sort();check('links',JSON.stringify([...u[table]].sort())===JSON.stringify(owned),`Customer ${uid} has inconsistent ${table} links`)}
-for(const [id,r] of Object.entries(a[table])){const u=a.users[r.user_id];check('links',!!u&&u[table].includes(id),`${id} has no valid customer backreference`);if(!u)continue;
-if(domain==='retail'){let paid=0,refund=0;const byPaid={},byRefund={};for(const p of r.payment_history){check('references',!!u.payment_methods[p.payment_method_id],`${id} references a missing payment method`);const amount=cents(p.amount);check('payments',Number.isFinite(amount)&&amount>=0,`${id} has an invalid amount`);if(p.transaction_type==='payment'){paid+=amount;byPaid[p.payment_method_id]=(byPaid[p.payment_method_id]||0)+amount}else{refund+=amount;byRefund[p.payment_method_id]=(byRefund[p.payment_method_id]||0)+amount}}
-const total=r.items.reduce((s,i)=>s+cents(i.price),0);check('payments',paid===total,`${id}: basket ${money(total/100)}, paid ${money(paid/100)}`);check('payments',refund===(r.status==='cancelled'?total:0),`${id}: refund does not match status`);if(r.status==='cancelled')check('payments',Object.keys({...byPaid,...byRefund}).every(k=>byPaid[k]===byRefund[k]),`${id}: refund differs from original payment method`);
-for(const i of r.items){const p=data.receipt.catalog[i.product_id],v=p?.variants[i.item_id];check('references',!!v&&p.name===i.name&&cents(v.price)===cents(i.price)&&pretty(v.options)===pretty(i.options),`${id}: product variant differs from catalog`)}
-}else{let fare=0,previous=r.origin;for(const f of r.flights){const flight=a.flights[f.flight_number],day=flight?.dates[f.date];check('references',!!flight&&flight.origin===f.origin&&flight.destination===f.destination&&previous===f.origin,`${id}: flight route or connection mismatch`);check('references',!!day&&day.status==='available'&&day.prices[r.cabin]===f.price,`${id}: flight price or date mismatch`);previous=f.destination;fare+=cents(f.price)*r.passengers.length}check('references',previous===r.destination,`${id}: itinerary destination mismatch`);const expected=fare+5000*r.nonfree_baggages+(r.insurance==='yes'?3000*r.passengers.length:0),paid=r.payment_history.reduce((s,p)=>s+cents(p.amount),0);check('payments',expected===paid,`${id}: fare + baggage + insurance ${money(expected/100)}, paid ${money(paid/100)}`);for(const p of r.payment_history)check('references',u.payment_methods[p.payment_id]?.source==='credit_card',`${id}: missing credit card`)}
-}return checks}
-function renderChecks(){const checks=browserChecks(evidence[domain]);$('checks-list').replaceChildren();for(const [key,label] of Object.entries({links:'Customer ownership + backreferences',payments:domain==='retail'?'Basket, payment + refund totals':'Fares, passenger fees + payment totals',references:domain==='retail'?'Catalog variants + payment methods':'Flight routes, dates + payment methods'})){const row=el('div',undefined,'checkrow'+(checks[key].length?' failed':''));row.append(el('span',label),el('span',checks[key].length?`${checks[key].length} failures`:'Passed'));$('checks-list').append(row)}const row=el('div',undefined,'checkrow');row.append(el('span','Frozen generation batches'),el('span',`${evidence[domain].report.attempts.filter(a=>a.passed).length} / 3 accepted`));$('checks-list').append(row)}
-function showCustomer(uid){const data=evidence[domain],a=data.additions,u=a.users[uid],table=domain==='retail'?'orders':'reservations',host=$('customer-detail');host.replaceChildren();for(const b of $('customers').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.uid===uid));const head=el('div',undefined,'customer-heading'),identity=el('div'),inspect=el('button','Inspect customer JSON ↗','text-button');identity.append(el('h3',`${u.name.first_name} ${u.name.last_name}`),el('p',`${u.email} · ${u.address.city}, ${u.address.state}`));inspect.onclick=()=>openRecord(uid,u);head.append(identity,inspect);host.append(head);
-for(const id of u[table]){const r=a[table][id],article=el('article',undefined,'record'),top=el('div',undefined,'recordtop');top.append(el('span',id,'record-id'),el('span',domain==='retail'?r.status:r.cabin.replaceAll('_',' '),'status '+(r.status||'')));article.append(top);
-if(domain==='retail'){const items=el('div',undefined,'items');for(const i of r.items){const item=el('div',i.name,'item');item.append(el('small',Object.values(i.options).join(' · ')),el('span',money(i.price)));items.append(item)}article.append(items);const paid=r.payment_history.filter(p=>p.transaction_type==='payment').reduce((s,p)=>s+cents(p.amount),0),refund=r.payment_history.filter(p=>p.transaction_type==='refund').reduce((s,p)=>s+cents(p.amount),0),ledger=el('div',undefined,'ledger');for(const [k,v] of [['Basket',money(r.items.reduce((s,i)=>s+cents(i.price),0)/100)],['Paid',money(paid/100)],['Refunded',money(refund/100)],['Shipments',r.fulfillments.length]]){const span=el('span',k+' ');span.append(el('strong',v));ledger.append(span)}article.append(ledger)
-}else{article.append(el('div',`${r.origin} → ${r.destination}`,'route'),el('p',`${r.passengers.length} passenger${r.passengers.length===1?'':'s'} · ${r.flights.map(f=>f.date).join(', ')} · ${r.cabin.replaceAll('_',' ')}`,'limitations'));const fare=r.flights.reduce((s,f)=>s+f.price*r.passengers.length,0),baggage=50*r.nonfree_baggages,insurance=r.insurance==='yes'?30*r.passengers.length:0,ledger=el('div',undefined,'ledger');for(const [k,v] of [['Fares',fare],['Baggage',baggage],['Insurance',insurance],['Paid',r.payment_history.reduce((s,p)=>s+p.amount,0)]]){const span=el('span',k+' ');span.append(el('strong',money(v)));ledger.append(span)}article.append(ledger);for(const f of r.flights)article.append(details(`Linked flight ${f.flight_number} · inspect remaining seats`,a.flights[f.flight_number]))}
-article.append(details('Inspect complete record',r));host.append(article)}}
-function render(){const data=evidence[domain],r=data.report,a=data.additions;$('retail-tab').setAttribute('aria-pressed',String(domain==='retail'));$('airline-tab').setAttribute('aria-pressed',String(domain==='airline'));$('cohort-description').textContent=domain==='retail'?'6 generated customers → 12 linked orders':'6 generated customers → 6 reservations → 6 flights';$('metrics').replaceChildren();for(const t of Object.keys(r.counts_original)){const metric=el('div'),before=r.counts_original[t],after=r.counts_expanded[t],added=r.counts_added[t],bar=el('div',undefined,'bar'),fill=el('span');fill.style.width=`${100*before/after}%`;bar.append(fill);metric.append(el('span',t,'label'),el('strong',`${before.toLocaleString()} → ${after.toLocaleString()}`),bar,el('small',`+${added} new · ${before.toLocaleString()} original unchanged`));$('metrics').append(metric)}$('customers').replaceChildren(el('p','GENERATED CUSTOMERS','label'));for(const [uid,u] of Object.entries(a.users)){const b=el('button');b.dataset.uid=uid;b.setAttribute('aria-pressed','false');b.append(el('strong',`${u.name.first_name} ${u.name.last_name}`),el('small',`${u[domain==='retail'?'orders':'reservations'].length} ${domain==='retail'?'orders':'reservation'} · ${u.address.state}`));b.onclick=()=>showCustomer(uid);$('customers').append(b)}showCustomer(Object.keys(a.users)[0]);$('cohort-limit').textContent=domain==='retail'?'Actual DeepSeek output, not hand-written examples. The 12 orders deliberately cover pending, processed, delivered and cancelled states. Repeated name and street patterns remain; first.last dominates email formats.':'Actual DeepSeek output, not hand-written examples. This pilot covers active one-way bookings in economy and business. Basic economy, round trips, cancellations and stored-value payments are not covered.';renderChecks();$('fault').value='none';resetOutput();$('source-note').textContent=`Source: maintained sierra-research/tau2-bench, package 2.0.0. Three unchanged source training tasks are staged per domain. These are two domains of one benchmark.`;$('hashes').textContent=`Generation source pin: ${r.source_revision}\nExpanded ${domain} state: ${r.expanded_hash}`;$('hashes').style.whiteSpace='pre-wrap';$('artifacts').replaceChildren(artifact(`${domain} additions`,a,`${domain}-additions.json`),artifact('Validation + provenance',r,`${domain}-report.json`),artifact('Selected unchanged source tasks',data.tasks,`${domain}-tasks.json`));const row=el('div',undefined,'artifact-row'),b=el('button','Inspect ↗');row.append(el('span','Full source revision'),b);b.onclick=()=>openRecord('Source and validation receipt',{source_repository:r.source_repository,source_revision:r.source_revision,original_hash:r.original_hash,expanded_hash:r.expanded_hash,additions_hash:r.additions_hash,tasks_hash:r.tasks_hash,preserved_records:data.receipt.preserved_records,merged_state_matches:data.receipt.merged_state_matches,manifest_file_hashes_verified:data.receipt.manifest_file_hashes_verified,saved_validation:r.validation,reference_replay:r.reference_solution_replay,fresh_solver:r.fresh_solver,human_approved:r.human_approved,training_ready:r.training_ready});$('artifacts').append(row)}
-function resetOutput(){$('test-output').className='test-output';$('test-output').textContent=`Ready to validate the ${domain} additions.`}
-$('validate').onclick=()=>{const copy=structuredClone(evidence[domain]),table=domain==='retail'?'orders':'reservations',first=Object.values(copy.additions[table])[0],fault=$('fault').value;if(fault==='payment')first.payment_history[0].amount-=1;if(fault==='link')Object.values(copy.additions.users)[0][table]=[];const groups=browserChecks(copy),errors=Object.values(groups).flat(),host=$('test-output');host.className='test-output '+(errors.length?'fail':'pass');host.replaceChildren(el('span',errors.length?`REJECTED · ${errors.length} check${errors.length===1?'':'s'} failed`:'PASSED · generated records are consistent'));host.append(el('small',errors.length?errors.join('\n'):'Customer links, referenced records and financial totals agree. Solver testing and human review remain pending.'));host.style.whiteSpace='pre-line'};
-$('retail-tab').onclick=()=>{domain='retail';render()};$('airline-tab').onclick=()=>{domain='airline';render()};$('reset-check').onclick=()=>{$('fault').value='none';resetOutput()};$('close-inspect').onclick=()=>$('inspect').close();$('inspect').onclick=e=>{if(e.target===$('inspect'))$('inspect').close()};$('download-page').onclick=()=>download('environmentexpander-hans-demo.html','<!doctype html>\n'+document.documentElement.outerHTML,'text/html');render();
-</script></body></html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>EnvironmentExpander | Hans research walkthrough</title>
+    <meta
+      name="description"
+      content="Explore generated environments and run the actual rollout, evaluation, admission and sandbox checks locally."
+    />
+    <link rel="stylesheet" href="/assets/style.css" />
+    <script src="/assets/app.js" defer></script>
+  </head>
+  <body>
+    <aside class="sidebar">
+      <a class="brand" href="#data"
+        ><span>e.</span>
+        <div>Environment<br />Expander</div></a
+      >
+      <p class="nav-label">Research walkthrough</p>
+      <nav aria-label="Demo sections">
+        <button data-view="data" aria-current="page">
+          <span>01</span>Generated environments
+        </button>
+        <button data-view="rollouts">
+          <span>02</span>Rollouts & evaluation
+        </button>
+        <button data-view="training"><span>03</span>Training framework</button>
+        <button data-view="sandbox"><span>04</span>Sandbox & limits</button>
+        <button data-view="quality"><span>05</span>Dataset admission</button>
+        <button data-view="evidence"><span>06</span>Code & evidence</button>
+      </nav>
+      <div class="sidebar-bottom">
+        <span class="live-dot"></span>Running on Matt's machine
+        <p>Local Python server<br />test.matusha.xyz</p>
+        <a
+          href="https://notes.granola.ai/d/514e3b79-b4a8-4d93-a58d-3f10b4299f4e"
+          target="_blank"
+          rel="noreferrer"
+          >Wednesday's meeting ↗</a
+        >
+      </div>
+    </aside>
+    <main>
+      <header class="topbar">
+        <span>Hans / November 13 update</span
+        ><span class="runtime">Live local checks · no browser model calls</span>
+      </header>
+      <div id="global-error" role="alert" hidden></div>
+      <section id="view-data" class="view">
+        <div class="view-heading">
+          <div>
+            <p class="eyebrow">01 / Model-written data</p>
+            <h1>Generated environments</h1>
+            <p class="lead">
+              DeepSeek Flash writes the new records. Python checks their links,
+              accounting and preservation of the source data.
+            </p>
+          </div>
+          <div class="segmented" role="group" aria-label="Environment">
+            <button id="retail-tab" aria-pressed="true">Retail</button
+            ><button id="airline-tab" aria-pressed="false">Airline</button>
+          </div>
+        </div>
+        <div id="generation-progress" class="generation-progress" hidden></div>
+        <div id="data-metrics" class="metrics"></div>
+        <div class="workbench">
+          <div class="workbench-title">
+            <strong id="cohort-title">Loading records…</strong
+            ><span id="data-status"></span>
+          </div>
+          <p id="email-presentation" class="muted" style="padding: 0 24px"></p>
+          <div class="browser-toolbar">
+            <label for="customer-search">Find a customer</label
+            ><input
+              id="customer-search"
+              type="search"
+              placeholder="Name, email, ID or city"
+            /><span id="result-count"></span>
+          </div>
+          <div class="record-browser">
+            <div class="customer-column">
+              <div id="customers"></div>
+              <div class="pagination">
+                <button id="previous-customers" aria-label="Previous customers">
+                  ←</button
+                ><span id="customer-page"></span
+                ><button id="next-customers" aria-label="Next customers">
+                  →
+                </button>
+              </div>
+            </div>
+            <div
+              id="customer-detail"
+              class="customer-detail"
+              aria-live="polite"
+            ></div>
+          </div>
+        </div>
+        <div class="below-workbench">
+          <div>
+            <h2>Check the actual data</h2>
+            <p>
+              Runs <code>tau_expansion.audit</code> on the local Python server.
+              Faults change a temporary copy.
+            </p>
+            <div class="controls">
+              <label class="sr-only" for="data-fault">Data control</label
+              ><select id="data-fault">
+                <option value="none">Unmodified generated records</option>
+                <option value="payment">Remove $1 from a payment</option>
+                <option value="link">Break customer ownership</option>
+                <option value="source">
+                  Change an original record
+                </option></select
+              ><button id="check-data" class="primary">
+                Run Python validation
+              </button>
+            </div>
+            <div id="data-check-result" class="result" role="status"></div>
+          </div>
+          <div>
+            <h2>Coverage, measured from records</h2>
+            <div id="coverage-chart"></div>
+            <p class="note">
+              These are environment expansions with unchanged source tasks.
+              Human review and separate solver checks remain pending.
+            </p>
+          </div>
+        </div>
+      </section>
+      <section id="view-rollouts" class="view" hidden>
+        <div class="view-heading">
+          <div>
+            <p class="eyebrow">02 / The execution interface</p>
+            <h1>Rollouts & evaluation</h1>
+            <p class="lead">
+              Reset private state, execute actions, check the final outcome,
+              then reset again. Both direct tools and programs use the same
+              adapter.
+            </p>
+          </div>
+          <span class="tag">Runnable Python</span>
+        </div>
+        <div class="explain-strip">
+          <strong>What runs here</strong
+          ><span
+            >Scripted controls through the actual adapter and original retail
+            tools. This uses the earlier derived tau-bench scenario, separately
+            from the new DeepSeek environments.</span
+          >
+        </div>
+        <div class="controls">
+          <label class="sr-only" for="rollout-control">Rollout control</label
+          ><select id="rollout-control">
+            <option value="success">Valid execution with confirmation</option>
+            <option value="forged">Claim success without doing the work</option>
+            <option value="unauthorized">
+              Cancel before authentication
+            </option></select
+          ><button class="primary" id="run-rollout">
+            Run direct + PTC comparison</button
+          ><button class="text-button" data-doc="adapter">
+            Inspect adapter code ↗
+          </button>
+        </div>
+        <div id="rollout-status" class="result" role="status">
+          Ready. Each run creates two fresh environments.
+        </div>
+        <div id="rollout-comparison"></div>
+        <div id="rollout-detail"></div>
+        <div class="section-divider"></div>
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Recorded model evidence</p>
+            <h2>DeepSeek's first executed programs</h2>
+          </div>
+          <span class="tag muted-tag">Six fixed rental tasks</span>
+        </div>
+        <p class="section-description">
+          The gateway pilot generated model-written solutions and executed them
+          against a deterministically expanded rental database. These saved
+          results are separate from the new model-written environments.
+        </p>
+        <div id="gateway-pilot"></div>
+      </section>
+      <section id="view-training" class="view" hidden>
+        <div class="view-heading">
+          <div>
+            <p class="eyebrow">03 / Reuse existing training code</p>
+            <h1>Training framework</h1>
+            <p class="lead">
+              The investigation covers trainer choice, data format, stateful
+              rollouts, loss masks, checkpoints and evaluation.
+            </p>
+          </div>
+          <button class="text-button" data-doc="framework">
+            Read the full decision ↗
+          </button>
+        </div>
+        <div class="decision">
+          <span class="eyebrow">Provisional choice</span>
+          <h2>
+            Use the lab's trainer if available.<br />Otherwise, start with TRL.
+          </h2>
+          <p>
+            Supervised fine-tuning teaches the action protocol from reviewed
+            examples. GRPO comes after frozen baseline evaluation and fresh
+            policy rollouts.
+          </p>
+        </div>
+        <div class="table-wrap">
+          <table class="status-table">
+            <thead>
+              <tr>
+                <th>Component</th>
+                <th>What it contributes</th>
+                <th>Decision</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  <a
+                    href="https://huggingface.co/docs/trl/sft_trainer"
+                    target="_blank"
+                    rel="noreferrer"
+                    >TRL</a
+                  >
+                </td>
+                <td>
+                  SFT with assistant-only loss; custom multi-turn GRPO rollouts
+                </td>
+                <td>Provisional trainer</td>
+              </tr>
+              <tr>
+                <td>
+                  <a
+                    href="https://verl.readthedocs.io/en/latest/advance/agent_loop.html"
+                    target="_blank"
+                    rel="noreferrer"
+                    >verl</a
+                  >
+                </td>
+                <td>Distributed rollout serving and weight synchronization</td>
+                <td>Use if the lab already runs it or needs that scale</td>
+              </tr>
+              <tr>
+                <td>OpenEnv</td>
+                <td>Environment transport</td>
+                <td>Optional; does not replace the trainer or sandbox</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="section-heading">
+          <h2>What exists, what comes next</h2>
+          <button class="text-button" data-doc="config">
+            Inspect the proposed config ↗
+          </button>
+        </div>
+        <div id="training-inventory" class="inventory"></div>
+        <div class="section-heading">
+          <h2>The episode contract</h2>
+          <button class="text-button" data-doc="contract">
+            Read the versioned contract ↗
+          </button>
+        </div>
+        <div class="contract-flow">
+          <div>
+            <span>01</span><strong>reset</strong>
+            <p>Fresh private state. Visible task, tools and policy only.</p>
+          </div>
+          <div>
+            <span>02</span><strong>step</strong>
+            <p>One decision. Tool observations return as context.</p>
+          </div>
+          <div>
+            <span>03</span><strong>terminal check</strong>
+            <p>Hidden state check assigns the outcome outside observations.</p>
+          </div>
+          <div>
+            <span>04</span><strong>reset / cleanup</strong>
+            <p>
+              Restore the snapshot. A production worker still needs process
+              cleanup.
+            </p>
+          </div>
+        </div>
+        <div class="below-workbench">
+          <div>
+            <h2>SFT data</h2>
+            <p>
+              Only reviewed, verified teacher traces. Loss applies to generated
+              assistant tokens; tool and simulator tokens are masked.
+            </p>
+            <p class="note">
+              The six rental candidates need trainer-format conversion. They are
+              not ready-to-load SFT data.
+            </p>
+          </div>
+          <div>
+            <h2>On-policy RL data</h2>
+            <p>
+              Fresh rollouts from the policy being trained, with actual sampled
+              token IDs, token masks, policy version and required log
+              probabilities.
+            </p>
+            <p class="note">
+              Checkpoint choice, tested dependency versions, actual template
+              masks and an optimizer step remain pending.
+            </p>
+          </div>
+        </div>
+      </section>
+      <section id="view-sandbox" class="view" hidden>
+        <div class="view-heading">
+          <div>
+            <p class="eyebrow">04 / Execution boundaries</p>
+            <h1>Sandbox & limits</h1>
+            <p class="lead">
+              The bounded interpreter runs today. The container command builder
+              describes the stronger isolation profile still to be implemented.
+            </p>
+          </div>
+          <button class="text-button" data-doc="sandbox">
+            Inspect sandbox code ↗
+          </button>
+        </div>
+        <div class="section-heading">
+          <h2>Run the interpreter controls</h2>
+          <span class="tag">Actual Python execution</span>
+        </div>
+        <div class="controls">
+          <label class="sr-only" for="interpreter-control"
+            >Interpreter control</label
+          ><select id="interpreter-control">
+            <option value="valid">Allowed loop and numeric aggregation</option>
+            <option value="import">Try importing os</option>
+            <option value="loop">Try an unbounded while loop</option>
+            <option value="method">Try an unsupported method</option>
+            <option value="budget">Exceed the loop budget</option></select
+          ><button id="run-interpreter" class="primary">
+            Run fixed program
+          </button>
+        </div>
+        <div id="interpreter-result" class="result" role="status">
+          Select a control to run against the real interpreter.
+        </div>
+        <pre id="interpreter-code" class="code"></pre>
+        <div class="limit-grid">
+          <div><strong>12,000</strong><span>source characters</span></div>
+          <div><strong>500</strong><span>AST nodes</span></div>
+          <div><strong>32</strong><span>tool calls / program</span></div>
+          <div><strong>200</strong><span>loop iterations</span></div>
+          <div><strong>48</strong><span>policy turns / episode</span></div>
+          <div><strong>64</strong><span>underlying calls / episode</span></div>
+        </div>
+        <div class="section-divider"></div>
+        <div class="section-heading">
+          <h2>Proposed container profile</h2>
+          <span class="tag pending-tag"
+            >Command builder tested; worker pending</span
+          >
+        </div>
+        <p class="section-description">
+          The output below comes from <code>worker_command</code>. Its digest is
+          illustrative. No container launches from this page.
+        </p>
+        <div id="sandbox-features" class="inventory"></div>
+        <details class="code-details">
+          <summary>Inspect the generated Docker arguments</summary>
+          <pre id="sandbox-command" class="code"></pre>
+        </details>
+        <p class="note">
+          A cooperative interpreter timeout cannot stop a blocking tool. The
+          container worker, parent wall deadline, bounded I/O, kill/removal and
+          isolation tests remain required before arbitrary model code.
+        </p>
+      </section>
+      <section id="view-quality" class="view" hidden>
+        <div class="view-heading">
+          <div>
+            <p class="eyebrow">05 / Dataset integrity</p>
+            <h1>Dataset admission</h1>
+            <p class="lead">
+              Freeze the artifacts, keep related scenarios in one split, and
+              require review plus separate fresh-solver evidence.
+            </p>
+          </div>
+          <button class="text-button" data-doc="admission">
+            Inspect the validator ↗
+          </button>
+        </div>
+        <div class="explain-strip">
+          <strong>Real checks, synthetic fixtures</strong
+          ><span
+            >These controls exercise the actual contract helpers. Synthetic
+            approval fields demonstrate rejection behavior; they do not approve
+            the generated datasets.</span
+          >
+        </div>
+        <div class="controls">
+          <label class="sr-only" for="admission-control"
+            >Admission control</label
+          ><select id="admission-control">
+            <option value="unreviewed">Missing human review</option>
+            <option value="replay">Replay passed, but no fresh solver</option>
+            <option value="changed_policy">
+              Policy changed after approval
+            </option>
+            <option value="leakage">Related scenarios cross train/test</option>
+            <option value="paired_modes">
+              Direct + PTC stay in the same split
+            </option></select
+          ><button id="run-admission" class="primary">
+            Run contract check
+          </button>
+        </div>
+        <div id="admission-result" class="result" role="status">
+          Ready to test admission and split rules.
+        </div>
+        <div class="contract-flow">
+          <div>
+            <span>01</span><strong>Generate</strong>
+            <p>DeepSeek writes additive environment records.</p>
+          </div>
+          <div>
+            <span>02</span><strong>Review</strong>
+            <p>Human acceptance binds the entire artifact bundle.</p>
+          </div>
+          <div>
+            <span>03</span><strong>Test separately</strong>
+            <p>
+              Known-solution replay and a fresh model solve have separate
+              verdicts.
+            </p>
+          </div>
+          <div>
+            <span>04</span><strong>Admit</strong>
+            <p>
+              Only trusted, verified, split-safe trajectories enter training.
+            </p>
+          </div>
+        </div>
+        <div class="section-heading"><h2>What approval binds</h2></div>
+        <div class="binding-list">
+          <span>Initial database</span><span>Scenario</span
+          ><span>Tool definitions</span><span>Policy</span><span>Verifier</span
+          ><span>Task lineage, split and seed</span
+          ><span>Generator, tool and verifier revisions</span>
+        </div>
+        <p class="note">
+          The helper validates recorded assertions. A production publisher still
+          has to authenticate the reviewer and verify chronology and solver
+          evidence.
+        </p>
+      </section>
+      <section id="view-evidence" class="view" hidden>
+        <div class="view-heading">
+          <div>
+            <p class="eyebrow">06 / Trace every claim</p>
+            <h1>Code & evidence</h1>
+            <p class="lead">
+              Both threads are represented here, including the runnable checks
+              and the work that remains a plan.
+            </p>
+          </div>
+          <button class="text-button" data-doc="validation">
+            Read validation receipts ↗
+          </button>
+        </div>
+        <div class="inventory" id="evidence-inventory"></div>
+        <div class="section-divider"></div>
+        <div class="section-heading"><h2>Source and artifacts</h2></div>
+        <div id="document-list" class="document-list"></div>
+        <div class="download-links">
+          <a id="download-bundle" href="/api/download-bundle" download hidden
+            >Complete frozen evidence bundle ↓</a
+          >
+          <a href="/api/download/retail/additions.json" download
+            >Retail additions ↓</a
+          ><a href="/api/download/airline/additions.json" download
+            >Airline additions ↓</a
+          ><a href="/api/download/retail/report.json" download
+            >Retail provenance ↓</a
+          ><a href="/api/download/airline/report.json" download
+            >Airline provenance ↓</a
+          >
+        </div>
+        <p class="note">
+          Source training tasks remain unchanged. Two domains are one benchmark
+          source. Passing schema and accounting checks does not establish task
+          solvability or learning gains.
+        </p>
+      </section>
+    </main>
+    <dialog id="inspector">
+      <div class="dialog-header">
+        <h2 id="inspector-title"></h2>
+        <button id="close-inspector">Close</button>
+      </div>
+      <pre id="inspector-content" class="code"></pre>
+    </dialog>
+  </body>
+</html>

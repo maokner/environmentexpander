@@ -144,6 +144,7 @@ def call(prompt, output_model, log_dir=None, timeout=180, backend="grok"):
                         "model_usage": envelope.get("modelUsage"),
                         "duration": time.monotonic() - started,
                         "usage": envelope.get("usage"),
+                        "generation_settings": envelope.get("generation_settings"),
                         "cost_usd": envelope.get("total_cost_usd"),
                         "prompt": prompt,
                         "result": result.model_dump(),

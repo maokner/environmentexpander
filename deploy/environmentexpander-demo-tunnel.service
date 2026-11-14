@@ -1,0 +1,14 @@
+[Unit]
+Description=EnvironmentExpander test.matusha.xyz tunnel
+After=network-online.target environmentexpander-demo.service
+Wants=environmentexpander-demo.service
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/cloudflared tunnel --no-autoupdate --config %h/.config/environmentexpander/cloudflared/config.yml run
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

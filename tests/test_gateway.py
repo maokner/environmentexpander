@@ -91,3 +91,72 @@ def test_unsafe_base_url_is_rejected(configured, monkeypatch, url):
 
 def test_redirects_are_not_followed():
     assert gateway.NoRedirects().redirect_request(None, None, 302, "", {}, "https://other") is None
+
+
+def test_streamed_structured_output_preserves_usage_and_discards_reasoning(
+    configured, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("EXPANDER_GATEWAY_STREAM", "1")
+    frames = [
+        {
+            "model": "reported-model",
+            "choices": [{"delta": {"reasoning_content": "internal text"}, "finish_reason": None}],
+        },
+        {"choices": [{"delta": {"content": '{"values":'}, "finish_reason": None}]},
+        {"choices": [{"delta": {"content": '["valid"]}'}, "finish_reason": "stop"}]},
+        {"choices": [], "usage": {"total_tokens": 17, "completion_tokens": 7}},
+    ]
+    stream = (
+        b"".join(b"data: " + json.dumps(frame).encode() + b"\n\n" for frame in frames)
+        + b"data: [DONE]\n\n"
+    )
+
+    class Opener:
+        def open(self, request, timeout):
+            body = json.loads(request.data)
+            assert body["stream"] and body["stream_options"]["include_usage"]
+            return io.BytesIO(stream)
+
+    monkeypatch.setattr(gateway, "build_opener", lambda *args: Opener())
+    result = model_cli.call("test", model_cli.TextBatch, tmp_path, 7, "gateway")
+    assert result.values == ["valid"]
+    log = (tmp_path / "calls.jsonl").read_text()
+    assert "internal text" not in log
+    assert json.loads(log)["usage"]["total_tokens"] == 17
+
+
+@pytest.mark.parametrize("finish", [None, "length"])
+def test_partial_stream_is_not_accepted(configured, monkeypatch, tmp_path, finish):
+    monkeypatch.setenv("EXPANDER_GATEWAY_STREAM", "1")
+    frame = {"choices": [{"delta": {"content": '{"values":["valid"]}'}, "finish_reason": finish}]}
+
+    class Opener:
+        def open(self, request, timeout):
+            return io.BytesIO(b"data: " + json.dumps(frame).encode() + b"\n\ndata: [DONE]\n\n")
+
+    monkeypatch.setattr(gateway, "build_opener", lambda *args: Opener())
+    with pytest.raises(ValueError, match="did not finish normally"):
+        model_cli.call("test", model_cli.TextBatch, tmp_path, 7, "gateway")
+    assert not (tmp_path / "calls.jsonl").exists()
+
+
+@pytest.mark.parametrize("thinking", ["enabled", "disabled"])
+def test_gateway_records_explicit_thinking_setting(configured, monkeypatch, tmp_path, thinking):
+    monkeypatch.setenv("EXPANDER_GATEWAY_THINKING", thinking)
+
+    class Opener:
+        def open(self, request, timeout):
+            assert json.loads(request.data)["thinking"] == {"type": thinking}
+            return io.BytesIO(json.dumps(response()).encode())
+
+    monkeypatch.setattr(gateway, "build_opener", lambda *args: Opener())
+    model_cli.call("test", model_cli.TextBatch, tmp_path, 7, "gateway")
+    entry = json.loads((tmp_path / "calls.jsonl").read_text())
+    assert entry["generation_settings"]["thinking"] == thinking
+    assert "test-secret" not in json.dumps(entry)
+
+
+def test_invalid_thinking_setting_fails_before_request(configured, monkeypatch):
+    monkeypatch.setenv("EXPANDER_GATEWAY_THINKING", "invalid")
+    with pytest.raises(ValueError, match="must be enabled or disabled"):
+        gateway.generate("test", model_cli.TextBatch, 7)

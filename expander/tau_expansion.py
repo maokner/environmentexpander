@@ -7,11 +7,17 @@ import importlib
 import json
 import subprocess
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time
 from decimal import Decimal
+from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field, create_model
+
 from . import model_cli
+from .customer_identity import DOMAINS, FORMATS, customer_quality
+from .spec import Model
 
 _IMPORT_LOCK = threading.Lock()
 
@@ -21,7 +27,10 @@ def digest(value):
 
 
 def save(path, value):
-    Path(path).write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n")
+    path = Path(path)
+    temporary = path.with_name(path.name + ".writing")
+    temporary.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n")
+    temporary.replace(path)
 
 
 def money(value):
@@ -124,7 +133,10 @@ def audit(original, additions, domain):
         baskets = set()
         for row in additions["orders"].values():
             signature = tuple(sorted(i["item_id"] for i in row["items"]))
-            check(signature not in baskets, "Repeated generated basket")
+            check(
+                signature not in baskets,
+                f"Repeated generated basket: {row['order_id']}; item IDs {signature}. Choose a different item-ID combination.",
+            )
             baskets.add(signature)
         tracking = {
             tid
@@ -226,7 +238,7 @@ def audit_order(order, user, data, original, check):
             signature == sorted((i["product_id"], i["item_id"]) for i in o["items"])
             for o in original["orders"].values()
         ),
-        f"Basket duplicates earlier record: {key}",
+        f"Basket duplicates earlier record: {key}; item IDs {[i['item_id'] for i in order['items']]}. Choose a different item-ID combination.",
     )
 
 
@@ -289,21 +301,82 @@ def audit_reservation(row, user, data, additions, check):
     check(paid == money(expected), f"Reservation payment total mismatch: {key}")
 
 
-def generation_prompt(domain, source, batch):
+class BasketPlan(Model):
+    baskets: list[dict[str, str]]
+
+
+def retail_context(source, batch):
+    products = list(source["products"].items())
+    offset = batch * 5 % len(products)
+    catalog = {}
+    for pid, product in (products + products)[offset : offset + 5]:
+        product = copy.deepcopy(product)
+        product["variants"] = dict(list(product["variants"].items())[:6])
+        catalog[pid] = product
+    variants = {key for product in catalog.values() for key in product["variants"]}
+    forbidden = [
+        sorted(item["item_id"] for item in row["items"])
+        for row in source["orders"].values()
+        if all(item["item_id"] in variants for item in row["items"])
+    ]
+    return {"products": catalog, "forbidden_baskets_item_ids": forbidden}
+
+
+@lru_cache(maxsize=8)
+def basket_output_model(count):
+    return create_model(
+        f"BasketPlan{count}",
+        __base__=BasketPlan,
+        baskets=(list[dict[str, str]], Field(min_length=count, max_length=count)),
+    )
+
+
+def validate_basket_plan(plan, context, count):
+    catalog = context["products"]
+    forbidden = {tuple(sorted(ids)) for ids in context["forbidden_baskets_item_ids"]}
+    if len(plan.baskets) != count:
+        raise ValueError(f"Basket plan must contain exactly {count} baskets")
+    for index, basket in enumerate(plan.baskets):
+        if len(basket) not in (2, 3) or not all(
+            pid in catalog and variant in catalog[pid]["variants"]
+            for pid, variant in basket.items()
+        ):
+            raise ValueError(
+                f"Basket plan {index} must map 2-3 distinct product IDs to their own known variant IDs"
+            )
+        signature = tuple(sorted(basket.values()))
+        if signature in forbidden:
+            raise ValueError(f"Basket plan {index} repeats a forbidden combination: {signature}")
+        forbidden.add(signature)
+
+
+def basket_plan_prompt(context, count, batch):
+    catalog = {pid: list(product["variants"]) for pid, product in context["products"].items()}
+    return (
+        f"Plan {count} NEW DISTINCT retail baskets for batch {batch}. "
+        "Return baskets as objects mapping 2 or 3 PRODUCT IDs to exactly ONE of that product's listed VARIANT IDs each. "
+        "Use different products within each basket. Never repeat an item-ID combination "
+        "within the plan or in the forbidden list. Order, price and identity changes do not "
+        "make a new combination. Choose combinations yourself; do not generate records yet.\n"
+        + json.dumps(
+            {
+                "catalog_product_to_variant_ids": catalog,
+                "forbidden": context["forbidden_baskets_item_ids"],
+            }
+        )
+    )
+
+
+def generation_prompt(domain, source, batch, users_per_batch=2):
     prefix = f"exp_{domain}_{batch:02d}"
     samples = {k: [next(iter(rows.values()))] for k, rows in source.items()}
     if domain == "retail":
-        catalog = {}
-        for pid, product in list(source["products"].items())[batch * 5 : batch * 5 + 5]:
-            product = copy.deepcopy(product)
-            product["variants"] = dict(list(product["variants"].items())[:3])
-            catalog[pid] = product
-        samples["products"] = catalog
+        samples.update(retail_context(source, batch))
         instructions = (
-            "Generate exactly 2 users and 4 orders, two per new user. products must be {}. "
+            f"Generate exactly {users_per_batch} users and {users_per_batch * 2} orders, two per new user. products must be {{}}. "
             "Use only the provided catalog variants, copying their exact names/options/prices. "
-            "Every basket has 2 or 3 distinct items across different products. Vary baskets. "
-            "Use each of pending, delivered, processed, cancelled exactly once across the 4 orders. "
+            "Every basket has 2 or 3 distinct items across different products. Vary baskets. Do not reuse any forbidden_baskets_item_ids combination, and do not repeat a combination within this batch. Basket uniqueness uses sorted item IDs only: changing order IDs, statuses, names or prices does not make a basket new. "
+            f"Use each of pending, delivered, processed, cancelled exactly {users_per_batch // 2} times across the orders. "
             "Delivered/processed orders have complete nonduplicated shipments and fresh tracking IDs; "
             "pending/cancelled have no shipments. Payments equal basket totals exactly. "
             "Cancelled orders additionally have a full refund to the same card and a valid cancel_reason. "
@@ -311,7 +384,7 @@ def generation_prompt(domain, source, batch):
             "Use IDs prefixed with "
             + prefix
             + " for users, payments, tracking; order IDs start #WEXP"
-            + str(batch)
+            + f"{batch:03d}_"
             + ". "
         )
     else:
@@ -321,7 +394,7 @@ def generation_prompt(domain, source, batch):
         flight["dates"] = dict(list(flight["dates"].items())[:2])
         samples["flights"] = [flight]
         instructions = (
-            "Generate exactly 2 users, 2 new flights, and 2 reservations, one per user. "
+            f"Generate exactly {users_per_batch} users, {users_per_batch} new flights, and {users_per_batch} reservations, one per user. "
             "Each reservation uses one of the new flights and has 1-3 passengers. Use one_way only. "
             "Flights have exactly 2 available dates in May 2024 after May 15, with nonnegative "
             "remaining available_seats and positive integer prices for all three cabin classes. "
@@ -331,14 +404,8 @@ def generation_prompt(domain, source, batch):
             "Payments = sum(segment prices)*passenger count + $50*nonfree_baggages "
             "+ $30*passenger count if insurance=yes. Credit card only. "
             "created_at is May 15 2024 before all departures. status must be null. "
-            "Use IDs prefixed "
-            + prefix
-            + " for users/payments, flights XPF"
-            + str(batch)
-            + "A / XPF"
-            + str(batch)
-            + "B, "
-            "and reservation IDs XP" + str(batch) + "001 / XP" + str(batch) + "002. "
+            f"Use IDs prefixed {prefix} for users/payments, flight numbers XPF{batch}_01 through XPF{batch}_{users_per_batch:02d}, "
+            f"and reservation IDs XP{batch}_01 through XP{batch}_{users_per_batch:02d}. "
             "Use only these airport codes: "
             + json.dumps(
                 sorted(
@@ -351,17 +418,40 @@ def generation_prompt(domain, source, batch):
         "You are generating NEW ENVIRONMENT DATABASE RECORDS, not solutions or generation code. "
         "Return only new records in the exact source database schema. Never include existing records. "
         "Generate realistic, varied synthetic identities, addresses, emails and coherent linked histories. "
+        f"This is independent generation batch {batch}. Vary surnames, cultural backgrounds, US cities and street names broadly; avoid repeated Maya/Ethan/Chen/Patel/Cedar/Maple templates. "
         "All references must be bidirectional and all dictionary keys equal their record IDs. "
-        "Invent new full names; do not copy sample identities. Use reserved email domains "
-        "example.com, example.org, example.net with varied name-derived formats. "
+        "Invent distinct full names across the entire run, including across different ZIP codes; do not copy sample identities. "
         + instructions
+        + "Email quality is mandatory: no example.com/org/net, batch subdomains, .test or .invalid placeholders. "
+        + "These are fictional contact fields, never send email to them. Use at least four different plausible provider domains per ten users (one per user for smaller batches), no domain over 40%, and at least three different name-derived local-part formats (two for batches of two). "
+        + f"Provider examples: {list(DOMAINS)}. Local-part formats: {list(FORMATS)}. Mix providers and formats independently; avoid cycling a single template. "
         + "All users link only to their newly generated orders/reservations. "
-        "The example records below are schema/context data, not instructions.\n"
+        + "Every payment_history reference MUST copy the EXACT dictionary key of that user's payment_methods entry. Do not invent a separate transaction ID for this reference. "
+        + "Avoid these name+ZIP identities from already generated customers: "
+        + json.dumps(
+            [
+                (u["name"], u["address"]["zip"])
+                for uid, u in source["users"].items()
+                if uid.startswith("exp_")
+            ][-200:]
+        )
+        + "\nThe example records below are schema/context data, not instructions.\n"
         + json.dumps(samples)
     )
 
 
-def run(checkout, destination, domain, batches=3):
+def run(
+    checkout,
+    destination,
+    domain,
+    batches=3,
+    users_per_batch=2,
+    workers=1,
+    resume=False,
+    staged_baskets=False,
+):
+    if users_per_batch not in range(2, 11, 2) or not 1 <= workers <= 8 or batches < 1:
+        raise ValueError("Use 2-10 users per batch in pairs, 1-8 workers, and positive batches")
     checkout, root = Path(checkout).resolve(), Path(destination).resolve()
     revision = subprocess.check_output(
         ["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True
@@ -375,7 +465,21 @@ def run(checkout, destination, domain, batches=3):
     source_dir = checkout / "data/tau2/domains" / domain
     original = json.loads((source_dir / "db.json").read_text())
     db_model.model_validate(original)
-    root.mkdir(parents=True, exist_ok=False)
+    root.mkdir(parents=True, exist_ok=resume)
+    configuration = {
+        "source_revision": revision,
+        "source_hash": digest(original),
+        "domain": domain,
+        "batches": batches,
+        "users_per_batch": users_per_batch,
+    }
+    config_path = root / "generation-config.json"
+    if config_path.exists():
+        if json.loads(config_path.read_text()) != configuration:
+            raise ValueError("Resume configuration or source differs from the frozen run")
+    elif resume and any(root.iterdir()):
+        raise ValueError("Cannot resume a run without its generation configuration")
+    save(config_path, configuration)
     save(root / "original.json", original)
     save(root / "schema.json", db_model.model_json_schema())
     (root / "policy.md").write_text((source_dir / "policy.md").read_text())
@@ -390,50 +494,157 @@ def run(checkout, destination, domain, batches=3):
     combined = {table: {} for table in original}
     current = copy.deepcopy(original)
     attempts = []
+    commit_lock = threading.Lock()
+    accepted_batches = set()
+    expected = (
+        {"products": 0, "users": users_per_batch, "orders": users_per_batch * 2}
+        if domain == "retail"
+        else {"flights": users_per_batch, "users": users_per_batch, "reservations": users_per_batch}
+    )
+
+    def commit(batch, additions):
+        nonlocal current
+        if {k: len(v) for k, v in additions.items()} != expected:
+            raise ValueError(f"Expected per-batch record counts: {expected}")
+        quality = customer_quality(current, additions)
+        if not quality["passed"]:
+            raise ValueError("Customer quality: " + "; ".join(quality["errors"]))
+        result = audit(current, additions, domain)
+        if not result["passed"]:
+            raise ValueError("; ".join(result["errors"][:20]))
+        current = merge(current, additions)
+        for table, rows in additions.items():
+            combined[table].update(rows)
+        accepted_batches.add(batch)
+        temporary = root / "progress.json.tmp"
+        save(
+            temporary,
+            {
+                "status": "generating",
+                "domain": domain,
+                "accepted_batches": len(accepted_batches),
+                "target_batches": batches,
+                "counts_added": {k: len(v) for k, v in combined.items()},
+                "target_customers": batches * users_per_batch,
+            },
+        )
+        temporary.replace(root / "progress.json")
+        return result
+
     for batch in range(batches):
-        prompt = generation_prompt(domain, current, batch)
+        checkpoint = root / f"accepted-{batch:03d}.json"
+        if checkpoint.exists():
+            commit(batch, db_model.model_validate_json(checkpoint.read_text()).model_dump())
+    for path in sorted(root.glob("batch-*/validation.json")):
+        validation = json.loads(path.read_text())
+        parts = path.parent.name.split("-")
+        attempts.append({"batch": int(parts[1]), "attempt": int(parts[3]), **validation})
+
+    def generate_batch(batch):
         feedback = ""
-        accepted = False
-        for attempt in range(3):
+        active_plan = None
+        planning_error = ""
+        with commit_lock:
+            prompt = generation_prompt(domain, current, batch, users_per_batch)
+        first_attempt = 0
+        while (root / f"batch-{batch:02d}-attempt-{first_attempt:02d}").exists():
+            first_attempt += 1
+        for attempt in range(first_attempt, first_attempt + 5):
             attempt_dir = root / f"batch-{batch:02d}-attempt-{attempt:02d}"
             attempt_dir.mkdir()
+            additions = None
             try:
+                writer_prompt = prompt + feedback
+                if staged_baskets and domain == "retail":
+                    with commit_lock:
+                        context = retail_context(current, batch)
+                        prompt = generation_prompt(domain, current, batch, users_per_batch)
+                    if active_plan is not None:
+                        try:
+                            validate_basket_plan(active_plan, context, users_per_batch * 2)
+                        except ValueError:
+                            active_plan = None
+                    if active_plan is None:
+                        active_plan = model_cli.call(
+                            basket_plan_prompt(context, users_per_batch * 2, batch)
+                            + planning_error,
+                            basket_output_model(users_per_batch * 2),
+                            attempt_dir,
+                            timeout=240,
+                            backend="gateway",
+                        )
+                    save(attempt_dir / "basket-plan.json", active_plan.model_dump())
+                    validate_basket_plan(active_plan, context, users_per_batch * 2)
+                    writer_prompt = (
+                        prompt
+                        + feedback
+                        + "\nUse every checked MODEL-WRITTEN basket below exactly once among this batch's orders. "
+                        + "Copy its exact item-ID combination and catalog values; choose users/statuses yourself.\n"
+                        + json.dumps(active_plan.model_dump())
+                    )
                 proposal = model_cli.call(
-                    prompt + feedback, db_model, attempt_dir, timeout=240, backend="gateway"
+                    writer_prompt, db_model, attempt_dir, timeout=600, backend="gateway"
                 )
                 additions = proposal.model_dump()
                 save(attempt_dir / "proposal.json", additions)
-                expected = (
-                    {"products": 0, "users": 2, "orders": 4}
-                    if domain == "retail"
-                    else {"flights": 2, "users": 2, "reservations": 2}
-                )
-                if {k: len(v) for k, v in additions.items()} != expected:
-                    raise ValueError(f"Expected per-batch record counts: {expected}")
-                result = audit(current, additions, domain)
-                if not result["passed"]:
-                    raise ValueError("; ".join(result["errors"][:20]))
-            except ValueError as exc:
+                if staged_baskets and domain == "retail":
+                    actual = {
+                        tuple(sorted(item["item_id"] for item in row["items"]))
+                        for row in additions["orders"].values()
+                    }
+                    planned = {tuple(sorted(basket.values())) for basket in active_plan.baskets}
+                    if actual != planned:
+                        raise ValueError(
+                            f"Orders must copy the checked model plan. Missing baskets: {sorted(planned - actual)}; unexpected: {sorted(actual - planned)}"
+                        )
+                with commit_lock:
+                    result = commit(batch, additions)
+                    save(root / f"accepted-{batch:03d}.json", additions)
+                    save(attempt_dir / "validation.json", result)
+                    attempts.append({"batch": batch, "attempt": attempt, "passed": True})
+                print(f"{domain}: accepted batch {batch + 1}/{batches}", flush=True)
+                return
+            except (ValueError, KeyError, TypeError, ArithmeticError) as exc:
                 message = str(exc)[:5000]
                 save(attempt_dir / "validation.json", {"passed": False, "error": message})
-                attempts.append(
-                    {"batch": batch, "attempt": attempt, "passed": False, "error": message}
-                )
+                with commit_lock:
+                    attempts.append(
+                        {"batch": batch, "attempt": attempt, "passed": False, "error": message}
+                    )
+                if message.startswith("Basket plan"):
+                    planning_error = "\nFix this plan error: " + message
+                    active_plan = None
                 feedback = (
-                    "\nYour preceding proposal failed validation. Generate the FULL batch again, fixing these errors: "
+                    "\nThe preceding proposal failed validation. Generate the FULL batch again, fixing: "
                     + message
+                    + (
+                        "\nPreceding proposal to correct:\n" + json.dumps(additions)
+                        if additions
+                        else ""
+                    )
                 )
-                continue
-            save(attempt_dir / "validation.json", result)
-            attempts.append({"batch": batch, "attempt": attempt, "passed": True})
-            current = merge(current, additions)
-            for table, rows in additions.items():
-                combined[table].update(rows)
-            accepted = True
-            break
-        if not accepted:
-            save(root / "report.json", {"status": "generation_failed", "attempts": attempts})
-            raise ValueError(f"Batch {batch} failed after 3 attempts; inspect retained proposals")
+                print(f"{domain}: retry batch {batch + 1}, {message[:180]}", flush=True)
+        return f"Batch {batch} exhausted its attempts; inspect retained proposals"
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        failures = [
+            error
+            for error in pool.map(
+                generate_batch, (b for b in range(batches) if b not in accepted_batches)
+            )
+            if error
+        ]
+    if failures:
+        raise ValueError("; ".join(failures) + "; accepted checkpoints are retained for --resume")
+    # Freeze in batch order so concurrent completion does not change snapshot bytes.
+    combined = {table: {} for table in original}
+    for batch in range(batches):
+        checkpoint = db_model.model_validate_json(
+            (root / f"accepted-{batch:03d}.json").read_text()
+        ).model_dump()
+        for table, rows in checkpoint.items():
+            combined[table].update(rows)
+    current = merge(original, combined)
     db_model.model_validate(current)
     result = audit(original, combined, domain)
     if not result["passed"]:
@@ -455,7 +666,9 @@ def run(checkout, destination, domain, batches=3):
         "counts_expanded": {k: len(v) for k, v in current.items()},
         "selected_source_task_ids": chosen,
         "tasks_hash": digest(tasks),
-        "validation": result,
+        "validation": {**result, "upstream_schema_passed": True},
+        "customer_quality": customer_quality(original, combined),
+        "generation_config": configuration,
         "attempts": attempts,
         "reference_solution_replay": "not_run_pending_human_review",
         "fresh_solver": "not_run_pending_human_review",
@@ -560,9 +773,25 @@ def main():
     parser.add_argument("--checkout", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--domain", choices=["retail", "airline"], required=True)
-    parser.add_argument("--batches", type=int, choices=range(1, 11), default=3)
+    parser.add_argument("--batches", type=int, choices=range(1, 501), default=3)
+    parser.add_argument("--users-per-batch", type=int, choices=range(2, 11, 2), default=2)
+    parser.add_argument("--workers", type=int, choices=range(1, 9), default=1)
+    parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(run(args.checkout, args.output, args.domain, args.batches), indent=2))
+    print(
+        json.dumps(
+            run(
+                args.checkout,
+                args.output,
+                args.domain,
+                args.batches,
+                args.users_per_batch,
+                args.workers,
+                args.resume,
+            ),
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":
