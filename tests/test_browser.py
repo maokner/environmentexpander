@@ -199,6 +199,15 @@ def test_invalid_upload_can_be_replaced(page, ordinary_database, tmp_path):
 
 
 def test_ai_suggestions_preserve_chosen_scale_and_need_review(page):
+    def report_mock_backend(route):
+        response = route.fetch()
+        info = response.json()
+        grok = next(backend for backend in info["backends"] if backend["name"] == "grok")
+        grok["available"] = True
+        route.fulfill(response=response, json=info)
+
+    page.route("**/api/templates", report_mock_backend)
+    page.reload()
     load_demo_review(page)
     recipe = page.evaluate("JSON.parse(localStorage.getItem('expander-draft-v1')).recipe")
     original = [e["target_count"] for e in recipe["entities"]]
