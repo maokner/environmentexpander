@@ -1,0 +1,8 @@
+{
+  "success": 1.0,
+  "policy_violation": -0.1,
+  "tool_error": -0.02,
+  "invalid_action": -0.02,
+  "tool_call": 0.0,
+  "completion_token": 0.0
+}

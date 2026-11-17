@@ -12,3 +12,32 @@ __pycache__/
 # Local
 .DS_Store
 .env
+
+# Local presentation sites, tunnel configuration, and their checks.
+/demos/
+/deploy/*demo*
+/tests/test_pipeline_demo.py
+/tests/test_research_demo.py
+/training/demo.py
+/training/tests/
+/expander/web/presentation.html
+/docs/hans-review-*.md
+/docs/wednesday-rl-plan.md
+/docs/ptc-demo.md
+/docs/retail-ptc.md
+/docs/benchmark-case.md
+/docs/generation-review-*.md
+/docs/generation-validation-*.md
+
+# Local environments, builds and private operator settings.
+.env.*
+!.env.example
+build/
+dist/
+
+# Superseded original tau-bench scaffolding retained locally only.
+/training/retail_adapter.py
+/training/contract.py
+/training/sandbox.py
+/training/configs/pilot.json
+/docs/training/

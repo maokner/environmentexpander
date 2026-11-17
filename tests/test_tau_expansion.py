@@ -186,3 +186,24 @@ def test_negative_seats_are_rejected(airline):
 def test_invalid_money_is_rejected(amount):
     with pytest.raises(ValueError):
         money(amount)
+
+
+def test_unavailable_catalog_variant_is_rejected(retail):
+    original, additions = retail
+    original["products"]["p"]["variants"]["v"]["available"] = False
+    result = audit(original, additions, "retail")
+    assert not result["passed"]
+    assert any("Unavailable catalog variant" in error for error in result["errors"])
+
+
+def test_airline_money_check_uses_cents_without_float_rounding_errors(airline):
+    original, additions = airline
+    reservation = additions["reservations"]["new-record"]
+    reservation["passengers"] = [{"dob": "1990-01-01"}] * 3
+    reservation["insurance"] = "no"
+    reservation["total_baggages"] = 0
+    reservation["nonfree_baggages"] = 0
+    reservation["flights"][0]["price"] = 0.29
+    additions["flights"]["new-flight"]["dates"]["2024-05-20"]["prices"]["economy"] = 0.29
+    reservation["payment_history"][0]["amount"] = 0.87
+    assert audit(original, additions, "airline")["passed"]

@@ -324,7 +324,7 @@ def test_model_provider_errors_are_readable(monkeypatch):
         model_cli.call("test", model_cli.TextBatch, backend="claude")
 
 
-@pytest.mark.parametrize("name", ["car-rental", "capacity"])
+@pytest.mark.parametrize("name", ["warehouse", "car-rental", "capacity"])
 def test_shipped_examples_build_without_models(name, tmp_path):
     from expander.examples import create_example
 

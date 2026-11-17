@@ -34,6 +34,8 @@ function generatorDescription(gen) {
       : "pick from a list",
     date: "random dates",
     text: "AI-generated text",
+    model: "joint AI generation",
+    derived: "calculated from other fields",
   }[gen.kind];
 }
 function ruleDescription(r) {
@@ -210,7 +212,7 @@ function refreshReadiness() {
       (e) =>
         e.target_count >
           environment.schema.tables.find((t) => t.name === e.table).count &&
-        Object.values(e.generators).some((g) => g.kind === "text"),
+        Object.values(e.generators).some((g) => ["text", "model"].includes(g.kind)),
     ) ||
     environment.recipe.rules.some(
       (r) => r.template === "plausibility" && r.confirmed,
@@ -358,8 +360,8 @@ function field(label, value, update, options = {}) {
       option.value = key;
       input.append(option);
     }
-  } else input.type = options.number ? "number" : "text";
-  input.value = options.json ? JSON.stringify(value ?? []) : (value ?? "");
+  } else if (!options.multiline) input.type = options.number ? "number" : "text";
+  input.value = options.json ? JSON.stringify(value ?? [], null, options.multiline ? 2 : undefined) : (value ?? "");
   if (options.number) input.step = "any";
   input.addEventListener("change", () => {
     try {
@@ -458,12 +460,34 @@ function renderRecipe() {
                 prefix: "expanded-",
                 values: [],
                 guidance: "",
+                sampling: "frequency",
+                unique: false,
+                value_format: "none",
+                reference_scope: "all",
+                weights: [],
+                operation: "sum",
+                precision: 2,
+                inputs: [],
               };
               if (value === "choice") next.values = ["value"];
               if (value === "reference") {
                 next.target_table = tableNames()[0];
                 next.target_field = columnNames(next.target_table)[0];
               }
+              entity.generation_groups = (entity.generation_groups || [])
+                .map((group) => ({ ...group, fields: group.fields.filter((f) => f !== name) }))
+                .filter((group) => group.fields.length);
+              if (value === "model") {
+                let group = entity.generation_groups.find((g) => (g.mode || "model") === "model");
+                if (!group) {
+                  group = { mode: "model", fields: [], guidance: "Generate these related fields consistently.", axes: {} };
+                  entity.generation_groups.push(group);
+                }
+                group.fields.push(name);
+              }
+              if (value === "derived") next.inputs = seed.columns
+                .filter((c) => c.name !== name && entity.generators[c.name] && /INT|REAL|FLOA|DOUB|NUMERIC|DECIMAL/i.test(c.type))
+                .map((c) => c.name).slice(0, 1);
               entity.generators[name] = next;
             }, true),
           {
@@ -475,6 +499,8 @@ function renderRecipe() {
               ["choice", "Pick from a list"],
               ["reference", "Link to another table"],
               ["text", "AI-generated text"],
+              ["model", "Joint AI generation"],
+              ["derived", "Calculate from other fields"],
               ["date", "Random date"],
             ],
           },
@@ -485,7 +511,7 @@ function renderRecipe() {
         params.append(
           field(
             label,
-            gen[key],
+            gen[key] ?? ({ sampling: "frequency", value_format: "none", reference_scope: "all", operation: "sum" }[key]),
             (value) => change(() => (gen[key] = value)),
             options,
           ),
@@ -493,9 +519,13 @@ function renderRecipe() {
       if (["integer", "number"].includes(gen.kind)) {
         add("min", "Minimum", { number: true });
         add("max", "Maximum", { number: true });
+        if (gen.kind === "number") add("precision", "Decimal places", { number: true });
       }
-      if (gen.kind === "choice")
+      if (gen.kind === "choice") {
         add("values", "Values (JSON array)", { json: true });
+        add("weights", "Relative weights (JSON array, empty for uniform)", { json: true });
+        add("sampling", "Sampling", { choices: [["frequency", "Sample with the selected probabilities"], ["coverage", "Balance distinct choices"]] });
+      }
       if (gen.kind === "sequence") {
         const column = seed.columns.find((c) => c.name === name);
         if (/INT|REAL|FLOA|DOUB|NUMERIC|DECIMAL/i.test(column?.type || "")) {
@@ -504,7 +534,24 @@ function renderRecipe() {
           );
         } else add("prefix", "Prefix for new text values");
       }
-      if (gen.kind === "text") add("guidance", "Text generation guidance");
+      if (["text", "model"].includes(gen.kind)) {
+        add("guidance", "Text generation guidance");
+        add("value_format", "Required format", { choices: ["none", "email", "date", "datetime", "json"] });
+        const label = node("label", "Require new, unique text values");
+        const checkbox = node("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = gen.unique === true;
+        checkbox.addEventListener("change", () =>
+          change(() => (gen.unique = checkbox.checked)),
+        );
+        label.prepend(checkbox);
+        params.append(label);
+      }
+      if (gen.kind === "derived") {
+        add("operation", "Calculation", { choices: ["sum", "product", "difference"] });
+        add("inputs", "Input fields (JSON array)", { json: true });
+        add("precision", "Decimal places", { number: true });
+      }
       if (gen.kind === "date") {
         add("start", "Start date (YYYY-MM-DD)");
         add("days", "Date range in days", { number: true });
@@ -525,14 +572,18 @@ function renderRecipe() {
         add("target_field", "Target field", {
           choices: columnNames(gen.target_table),
         });
+        add("reference_scope", "Link targets", { choices: [["all", "All records"], ["generated", "New records only"]] });
       }
-      if (gen.kind === "sample")
-        params.append(
-          node("p", "Sample non-null values already in this table."),
-        );
+      if (gen.kind === "sample") {
+        add("sampling", "Sampling", { choices: [["frequency", "Preserve seed frequencies"], ["coverage", "Balance distinct seed values"]] });
+      }
       row.append(params);
       details.append(row);
     }
+    details.append(field("Related field groups (JSON array)", entity.generation_groups || [],
+      (value) => change(() => (entity.generation_groups = value)), { json: true, multiline: true }));
+    details.append(field("Diversity targets (JSON array)", entity.diversity || [],
+      (value) => change(() => (entity.diversity = value)), { json: true, multiline: true }));
     section.append(details);
     entities.append(section);
   }

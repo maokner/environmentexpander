@@ -1,10 +1,8 @@
 """Workbench API with explicit network host allowlisting. Long model/build operations run as observable jobs."""
 
 import base64
-import hashlib
 import json
 import os
-import re
 import shutil
 import sqlite3
 import threading
@@ -42,6 +40,9 @@ class BuildRequest(Model):
 def create_app(
     root=Path("runs/workbench"), allowed_hosts=(), backend="grok", ptc_run=None, benchmark_run=None
 ):
+    from .config import load_project_env
+
+    load_project_env()
     if backend not in {"grok", "claude", "gateway"}:
         raise ValueError("Unsupported model backend")
     trusted_hosts = {"localhost", "127.0.0.1", "testserver", *allowed_hosts}
@@ -51,19 +52,6 @@ def create_app(
     outputs.mkdir(parents=True, exist_ok=True)
     app = FastAPI(title="EnvironmentExpander")
     jobs, lock = {}, threading.Lock()
-    # The standalone deck has fixed inline assets. Authorize only their exact hashes.
-    presentation = (Path(__file__).parent / "web" / "presentation.html").read_text()
-    asset_hashes = {}
-    for tag in ("style", "script"):
-        blocks = re.findall(rf"<{tag}>(.*?)</{tag}>", presentation, re.DOTALL)
-        asset_hashes[tag] = " ".join(
-            "'sha256-" + base64.b64encode(hashlib.sha256(block.encode()).digest()).decode() + "'"
-            for block in blocks
-        )
-    deck_policy = (
-        f"default-src 'self'; style-src 'self' {asset_hashes['style']}; "
-        f"script-src 'self' {asset_hashes['script']}; object-src 'none'; frame-ancestors 'none'"
-    )
 
     @app.middleware("http")
     async def local_requests(request: Request, call_next):
@@ -85,11 +73,7 @@ def create_app(
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Content-Security-Policy"] = (
-            deck_policy
-            if request.url.path == "/presentation.html"
-            else (
-                "default-src 'self'; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'"
-            )
+            "default-src 'self'; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'"
         )
         return response
 

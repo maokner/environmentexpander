@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 from .database import backup, inspect
@@ -11,6 +12,9 @@ from .spec import Recipe
 
 
 def main():
+    from .config import load_project_env
+
+    load_project_env()
     parser = argparse.ArgumentParser(prog="expander")
     commands = parser.add_subparsers(dest="command", required=True)
     serve = commands.add_parser("serve", help="Open the local recipe workbench")
@@ -41,11 +45,18 @@ def main():
     rec.add_argument("--backend", choices=["grok", "claude", "gateway"], default="grok")
     rec.add_argument("environment", type=Path)
     rec.add_argument("output", type=Path)
+    rec.add_argument("--add-rows", type=int, help="Requested additions per table")
+    rec.add_argument("--guidance", default="", help="Generation goals and workload descriptions")
     gen = commands.add_parser("build", help="Expand an environment using a saved recipe")
     gen.add_argument("environment", type=Path)
     gen.add_argument("recipe", type=Path)
     gen.add_argument("--output", type=Path, default=Path("runs/builds"))
     gen.add_argument("--no-model", action="store_true")
+    gen.add_argument(
+        "--cache",
+        type=Path,
+        help="Reuse validated model responses for repeatable builds and restart recovery",
+    )
     ptc = commands.add_parser(
         "ptc-demo", help="Expand car-rental data and run six checked PTC tasks"
     )
@@ -62,7 +73,19 @@ def main():
 
     example.add_argument("name", choices=NAMES)
     example.add_argument("destination", type=Path)
+    for command in (rec, gen):
+        command.add_argument(
+            "--key-file", type=Path, help="Read the gateway key from a private file"
+        )
+        command.add_argument("--base-url", help="Gateway HTTPS base URL")
+        command.add_argument("--model", help="Gateway model name")
     args = parser.parse_args()
+    if getattr(args, "key_file", None):
+        os.environ["EXPANDER_GATEWAY_API_KEY"] = args.key_file.read_text().strip()
+    if getattr(args, "base_url", None):
+        os.environ["EXPANDER_GATEWAY_BASE_URL"] = args.base_url
+    if getattr(args, "model", None):
+        os.environ["EXPANDER_GATEWAY_MODEL"] = args.model
     if args.command == "ptc-demo":
         from .ptc.demo import run
 
@@ -108,12 +131,22 @@ def main():
         dump(args.destination / "recipe.json", starter(schema).model_dump())
         print(args.destination / "recipe.json")
     elif args.command == "recommend":
+        schema = inspect(args.environment / "seed.sqlite")
+        if args.add_rows is not None and args.add_rows < 0:
+            parser.error("--add-rows must be nonnegative")
+        targets = (
+            {t["name"]: t["count"] + args.add_rows for t in schema["tables"]}
+            if args.add_rows is not None
+            else None
+        )
         result = recommend(
-            inspect(args.environment / "seed.sqlite"),
+            schema,
             (args.environment / "docs.md").read_text(),
             json.loads((args.environment / "tools.json").read_text()),
             args.environment,
             backend=args.backend,
+            targets=targets,
+            guidance=args.guidance,
         )
         dump(args.output, result.model_dump())
         print(args.output)
@@ -123,6 +156,7 @@ def main():
             Recipe.model_validate_json(args.recipe.read_text()),
             args.output,
             not args.no_model,
+            cache_dir=args.cache,
         )
         print(json.dumps(result, indent=2))
 

@@ -1,5 +1,7 @@
 # Expansion recipes
 
+For joint model fields, coherent source groups, derived arithmetic, field formats, distribution targets, and cache replay, see [the reusable pipeline](generation-pipeline.md).
+
 Recipes are versioned JSON documents validated by `expander/spec.py`.
 They contain an entity entry for each imported table, a generator for each writable field, additional rules, and optional mess settings.
 Generated columns are preserved and omitted from inserts.
@@ -38,15 +40,25 @@ Other constraints, including CHECK expressions and composite keys, remain enforc
 | `integer` | `min`, `max` | Seeded uniform inclusive integer bounds. |
 | `number` | `min`, `max` | Seeded uniform values rounded to two decimal places. |
 | `choice` | `values` | Seeded choice from a nonempty list. |
-| `sample` | None | Copy a random nonnull value from the current table. |
+| `sample` | None | Shuffle nonnull seed values and consume them without replacement, restarting after each complete cycle. |
 | `reference` | `target_table`, `target_field` | Sample a nonnull value from a referenced table. |
 | `date` | `start`, `days` | ISO date sampled from the inclusive range starting at `start`. |
-| `text` | `guidance` | Generate text through the selected model in batches of at most `batch_size`. |
+| `text` | `guidance`, `unique` | Generate text through the selected model in batches of at most `batch_size`; optionally reject blank or repeated values. |
 
 The starter recipe does not infer numeric bounds or enums from a few observations.
+Sampling reads only the original seed, so early generated values cannot become disproportionately common through repeated resampling.
+Each full cycle preserves seed frequencies before constraint rejection; constraints can still change the accepted distribution.
 Sampling does not create novel text and can conflict with uniqueness constraints; choose `sequence` or `text` where appropriate.
 Structured fields are generated programmatically, and hard constraints reject inconsistent candidates.
 Text batches receive each candidate row in order, including its structured values and any text fields already generated.
+Set `unique=true` on text generators that need new distinct values, such as email addresses or identifiers expressed in natural language.
+The workbench exposes this as **Require new, unique text values** under Customize fields.
+Uniqueness checks include seed values, earlier batches, and earlier accepted rows in the same batch, using Unicode normalization, case folding, and collapsed whitespace.
+Accepted text is never rewritten.
+Duplicates and blanks are rejected within the existing bounded attempt budget, and subsequent prompts receive previous values and the last rejection.
+The default is false because labels and ordinary descriptions may legitimately repeat.
+New recommendations are instructed to enable uniqueness where appropriate; saved recipes retain their explicit settings.
+
 This lets text agree with category and numeric values; dependencies between separately generated structured fields still need specialized generators.
 Highly correlated data may exhaust the bounded retry budget and require more specific generators.
 Table dependencies are ordered using foreign keys and reference generators; cycles currently fail with an actionable error.
@@ -60,6 +72,10 @@ The generator audits the seed against selected hard rules before adding data.
 Each candidate is inserted under a SQLite savepoint and rolled back if a database constraint or selected hard rule fails.
 A final audit includes integrity and foreign-key checks.
 The generator also compares original records and requested final counts, catching trigger side effects.
+
+Each table's report includes per-field generated counts, distinct counts, distinct fractions, fractions absent from the seed, and largest-value shares.
+Text comparisons use the same normalization as uniqueness checks.
+These metrics describe accepted candidates and do not prove semantic variety or correct correlations.
 
 Semantic findings are reported separately from `hard_pass`.
 A successful package means its hard checks passed, not that semantic reviewers found no concerns.

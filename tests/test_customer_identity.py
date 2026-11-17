@@ -101,3 +101,12 @@ def test_quality_rejects_malformed_and_duplicate_addresses():
 def test_demo_preserves_already_varied_generated_emails():
     data = good()
     assert presentation_customers(data) == data
+
+
+def test_name_derived_email_formats_with_suffixes_are_classified():
+    from expander.customer_identity import email_style
+
+    name = {"first_name": "Ada", "last_name": "Lake"}
+    assert email_style({"name": name, "email": "alake42@gmail.com"}) == "flast"
+    assert email_style({"name": name, "email": "ada_lake12@gmail.com"}) == "first_last"
+    assert email_style({"name": name, "email": "ada.lake12@gmail.com"}) == "first.lastNN"

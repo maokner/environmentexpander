@@ -92,6 +92,8 @@ def test_parallel_batches_and_resume_keep_every_accepted_checkpoint(setup):
     assert (output / "expanded.json").read_bytes() == before
     with pytest.raises(ValueError, match="configuration"):
         tau.run(source, output, "retail", batches=5, resume=True)
+    with pytest.raises(ValueError, match="configuration"):
+        tau.run(source, output, "retail", batches=4, resume=True, staged_baskets=True)
 
 
 def test_generation_prompt_rotates_catalog_after_first_ten_batches(setup):
@@ -172,12 +174,10 @@ def test_basket_plan_rejects_duplicate_unknown_and_wrong_product_choices():
 
 def test_staged_writer_must_copy_the_model_plan_and_reuses_valid_plan(setup, monkeypatch):
     source, output, _ = setup
-    planned = [
-        {"p0": "v0", "p1": "v1"},
-        {"p0": "v0", "p2": "v2"},
-        {"p1": "v1", "p3": "v3"},
-        {"p2": "v2", "p4": "v4"},
-    ]
+    data = json.loads((source / "data/tau2/domains/retail/db.json").read_text())
+    catalog = tau.retail_context(data, 0)["products"]
+    choices = [(pid, next(iter(p["variants"]))) for pid, p in catalog.items()]
+    planned = [dict([choices[a], choices[b]]) for a, b in [(0, 1), (0, 2), (1, 3), (2, 4)]]
     count = {"planner": 0, "writer": 0}
 
     def generate(prompt, schema, *args, **kwargs):
@@ -191,7 +191,11 @@ def test_staged_writer_must_copy_the_model_plan_and_reuses_valid_plan(setup, mon
                 "products": {},
                 "users": {f"u{i}": {} for i in range(2)},
                 "orders": {
-                    f"o{i}": {"items": [{"item_id": key} for key in basket.values()]}
+                    f"o{i}": {
+                        "items": [
+                            {"product_id": pid, "item_id": key} for pid, key in basket.items()
+                        ]
+                    }
                     for i, basket in enumerate(baskets)
                 },
             }

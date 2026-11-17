@@ -1,5 +1,5 @@
 [Unit]
-Description=EnvironmentExpander LAN workbench
+Description=EnvironmentExpander local workbench
 After=network-online.target
 Wants=network-online.target
 
@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=%h/environmentexpander
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=%h/environmentexpander/.venv/bin/expander serve --host 0.0.0.0 --allow-host 192.168.1.75 --port 8766 --backend grok --ptc-run runs/ptc-live --benchmark-run runs/benchmark-retail-114-v3-diverse
+ExecStart=%h/environmentexpander/.venv/bin/expander serve --host 127.0.0.1 --port 8765 --backend gateway
 Restart=on-failure
 RestartSec=3
 

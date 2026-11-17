@@ -7,6 +7,7 @@ from collections import Counter
 from decimal import Decimal
 
 from .benchmark_quality import basket_signature, quality_report
+from .customer_identity import token
 from .retail_identity import DOMAINS, FORMATS, varied_email
 
 
@@ -44,7 +45,7 @@ class Identifiers:
                 return key
 
 
-def generate_retail(original, user_keys, seed=0):
+def generate_retail(original, user_keys, seed=0, *, payment_sources=None):
     """Add one seed-sized user cohort and order cohort, preserving every seed record."""
     if len(user_keys) != len(original["users"]):
         raise ValueError("This retail adapter requires one additional seed-sized user cohort")
@@ -60,10 +61,26 @@ def generate_retail(original, user_keys, seed=0):
     rng.shuffle(address_deck)
     first_names = sorted({u["name"]["first_name"] for u in profiles})
     last_names = sorted({u["name"]["last_name"] for u in profiles})
+    used_names = {(token(u["name"]["first_name"]), token(u["name"]["last_name"])) for u in profiles}
+    capacity = len({token(name) for name in first_names}) * len(
+        {token(name) for name in last_names}
+    ) - len(used_names)
+    if capacity < len(user_keys):
+        raise ValueError(
+            "Seed name vocabulary cannot supply enough novel full names; use model generation"
+        )
+    payment_templates = [
+        p
+        for u in profiles
+        for p in u["payment_methods"].values()
+        if payment_sources is None or p["source"] in payment_sources
+    ]
+    if not payment_templates:
+        raise ValueError("No source payment methods match the requested payment sources")
     identities = {
         (u["name"]["first_name"], u["name"]["last_name"], u["address"]["zip"]) for u in profiles
     }
-    emails = {u["email"] for u in profiles}
+    emails = {u["email"].casefold() for u in profiles}
     # Balanced coverage is a presentation corpus choice, not a population estimate.
     domains = [DOMAINS[i % len(DOMAINS)] for i in range(len(user_keys))]
     formats = [FORMATS[i % len(FORMATS)] for i in range(len(user_keys))]
@@ -91,10 +108,16 @@ def generate_retail(original, user_keys, seed=0):
         raise ValueError(
             "Catalog has too few distinct available variants for the basket-size quotas"
         )
-    weights = [product_weights[key] for key in product_ids]
+    catalog_choices = [
+        (key, variant, product_weights[key] / len(variants[key]))
+        for key in product_ids
+        for variant in variants[key]
+    ]
     seen_baskets = {basket_signature(order) for order in original["orders"].values()}
     manifest = {
-        "version": 3,
+        "version": 5,
+        "payment_sources": list(payment_sources) if payment_sources is not None else None,
+        "full_names_unique_across_seed_and_generated": True,
         "seed": seed,
         "method": "Catalog-based novel baskets with seed status, basket-size, and orders-per-user quotas; coherent payment and shipment histories; recombined customer names and geographic groups; six email domains and eight name-derived formats with optional random suffixes.",
         "identity_policy": {
@@ -110,12 +133,16 @@ def generate_retail(original, user_keys, seed=0):
     for index, (key, count) in enumerate(zip(user_keys, order_counts, strict=True)):
         user = copy.deepcopy(profile_deck[index])
         user["orders"] = []
+        if "user_id" in user:
+            user["user_id"] = key
         for _ in range(1000):
             name = {"first_name": rng.choice(first_names), "last_name": rng.choice(last_names)}
             address = copy.deepcopy(address_deck[index])
             identity = (name["first_name"], name["last_name"], address["zip"])
-            if identity not in identities:
+            full_name = (token(name["first_name"]), token(name["last_name"]))
+            if identity not in identities and full_name not in used_names:
                 identities.add(identity)
+                used_names.add(full_name)
                 break
         else:
             raise ValueError("Cannot allocate an unambiguous customer identity")
@@ -125,7 +152,14 @@ def generate_retail(original, user_keys, seed=0):
         user.update(name=name, address=address)
         user["email"] = varied_email(name, domains[index], formats[index], emails, rng)
         payments = {}
-        for payment in user["payment_methods"].values():
+        methods = [
+            p
+            for p in user["payment_methods"].values()
+            if payment_sources is None or p["source"] in payment_sources
+        ]
+        if not methods:
+            methods = [rng.choice(payment_templates)]
+        for payment in methods:
             payment = copy.deepcopy(payment)
             payment_id = identifiers.new(payment["source"])
             payment["id"] = payment_id
@@ -140,13 +174,15 @@ def generate_retail(original, user_keys, seed=0):
             status, size = statuses[position], sizes[position]
             position += 1
             for _ in range(5000):
-                items, item_ids = [], set()
-                while len(items) < size:
-                    product_id = rng.choices(product_ids, weights=weights, k=1)[0]
-                    variant = rng.choice(variants[product_id])
-                    if variant["item_id"] in item_ids:
-                        continue
-                    item_ids.add(variant["item_id"])
+                items = []
+                choices = catalog_choices.copy()
+                # Weighted sampling without replacement avoids an unbounded loop
+                # when popular variants dominate the source product mix.
+                for _ in range(size):
+                    selected = rng.choices(
+                        range(len(choices)), weights=[v[2] for v in choices], k=1
+                    )[0]
+                    product_id, variant, _ = choices.pop(selected)
                     items.append(
                         {
                             "name": original["products"][product_id]["name"],

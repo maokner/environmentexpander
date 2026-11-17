@@ -126,14 +126,27 @@ def _call_cli(prompt, output_model, timeout, backend):
     return result, envelope
 
 
-def call(prompt, output_model, log_dir=None, timeout=180, backend="grok"):
+def call(prompt, output_model, log_dir=None, timeout=180, backend="grok", cache_dir=None):
+    from .config import load_project_env
+
+    load_project_env()
     started = time.monotonic()
-    if backend == "gateway":
+    cache = cached = None
+    if cache_dir is not None:
+        from .generation_cache import GenerationCache
+
+        cache = GenerationCache(cache_dir, prompt, output_model, backend)
+        cached = cache.read(output_model)
+    if cached is not None:
+        result, envelope = cached
+    elif backend == "gateway":
         from .gateway import generate
 
         result, envelope = generate(prompt, output_model, timeout)
     else:
         result, envelope = _call_cli(prompt, output_model, timeout, backend)
+    if cache is not None and cached is None:
+        cache.write(result, envelope)
     if log_dir:
         Path(log_dir).mkdir(parents=True, exist_ok=True)
         with (Path(log_dir) / "calls.jsonl").open("a") as log:
@@ -141,13 +154,15 @@ def call(prompt, output_model, log_dir=None, timeout=180, backend="grok"):
                 json.dumps(
                     {
                         "backend": backend,
+                        "cache_hit": cached is not None,
+                        "request_sha256": cache.key if cache is not None else None,
                         "model_usage": envelope.get("modelUsage"),
                         "duration": time.monotonic() - started,
                         "usage": envelope.get("usage"),
                         "generation_settings": envelope.get("generation_settings"),
                         "cost_usd": envelope.get("total_cost_usd"),
                         "prompt": prompt,
-                        "result": result.model_dump(),
+                        "result": result.model_dump(by_alias=True),
                     }
                 )
                 + "\n"

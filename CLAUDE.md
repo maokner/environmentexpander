@@ -13,7 +13,8 @@ Put optional settings and implementation details behind clear secondary controls
 
 ## Rules
 
-- Model steps run through the explicitly selected subscription CLI, Grok by default; never silently fall back to another provider.
+- Model steps use the selected subscription CLI or configured gateway.
+  Never silently fall back to another provider.
 - `expander/model_cli.py` is the only place that starts model CLIs.
 - No API keys or other credentials in the repo.
 - No local ML models; similarity and diversity metrics must be lexical.

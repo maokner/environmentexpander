@@ -1,177 +1,222 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
-
 # EnvironmentExpander
 
-For the November 13 update, open the [interactive evidence demo](demos/hans-update/README.md).
-It contains actual DeepSeek-generated retail and airline records, accounting checks, negative controls, provenance and the frozen run download.
+Expand an existing database while preserving original records, then run tools against the expanded state.
+The repository contains a schema-driven SQLite generator, validated tau² retail/airline expansion, frozen tool environments, an algorithmic Python tool exporter, and a trainer-neutral rollout/reward interface.
 
-Expand an existing SQLite environment using an editable recipe of generators and invariant templates.
-The local workbench can recommend settings through Grok or Claude Code, generate more data, validate hard rules, and export clean and deliberately messy variants.
+The two main workflows are different:
 
-## Presentation
+| Your input | Workflow | Output |
+| --- | --- | --- |
+| Any supported SQLite database | Inspect its schema, configure a recipe, generate and validate rows | Expanded SQLite database, recipe, checks, diversity measurements, and artifact hashes |
+| A supported tau² retail or airline database | Generate linked records, publish a frozen snapshot, export registered tools | Expanded benchmark database plus callable Python methods bound to the original implementations |
 
-Open [the standalone HTML deck](expander/web/presentation.html) directly in a browser, or visit <http://192.168.1.75:8766/presentation.html> on the current LAN.
-Use left and right arrows to navigate its 17 slides.
-It includes use cases, browser and CLI walkthroughs, real Grok examples, the generation pipeline, and current limits.
-The file has no external dependencies and also supports slide selection, touch swipes, fullscreen with F, and Print / PDF.
+An arbitrary database does not contain enough information to invent its business tools.
+For new domains, you must supply tool implementations and task-specific checks.
+The tau² exporter works algorithmically because those tools already exist in Python.
 
-## Run the workbench
+## Install
 
-Requires Python 3.11 or newer.
+Python 3.11+ is supported for the application.
+The pinned tau² tool runtime needs Python 3.12 or 3.13; the instructions use 3.13.
+The worker uses POSIX process APIs, so use Linux or macOS rather than native Windows.
+No GPU or local model is required.
+
+These commands use `uv`:
 
 ```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -e '.[dev]'
-.venv/bin/expander serve
+git clone https://github.com/maokner/environmentexpander.git
+cd environmentexpander
+uv venv .venv --python 3.13
+uv pip install --python .venv/bin/python -e '.[dev]'
 ```
 
-Open <http://127.0.0.1:8765>.
-With an existing environment managed by uv, use `uv pip install --python .venv/bin/python -e '.[dev]'`.
+Alternatively, create a Python virtual environment with `python3 -m venv .venv` and install with `.venv/bin/python -m pip install -e '.[dev]'`.
+Run commands from the repository root.
 
-## Expand your SQLite database
-
-1. Choose a `.sqlite`, `.sqlite3`, or `.db` file and click **Read database**.
-   A standalone snapshot up to 20 MB is supported; checkpoint WAL databases before uploading.
-   API documentation and JSON tool definitions are optional.
-2. Select the tables to expand and enter **Rows to add**, or use a 2×, 5×, or 10× preset.
-   Existing and final row counts are shown separately.
-   Unselected tables keep their current size.
-3. Click **Review expansion**.
-   Read the plain-language generation summary and change field settings only where needed.
-   New unique fields and references are prepared automatically; ordinary values are sampled from existing data.
-4. Click **Create expanded database**, then **Download expanded database (.sqlite)**.
-   The result is a separate copy; your source file and original records are preserved.
-
-Choose **Try the example** to walk through the same steps with a ready-to-run rental database.
-No AI account is needed for that example or for recipes using only programmatic generators.
-If a required field has no sample values, the review step explains which generator needs attention.
-Complex constraints may require custom generator settings before a build succeeds.
-
-### Optional AI suggestions and custom rules
-
-Choose **Suggest with Grok** on the review step for more varied text and proposed domain rules.
-Grok must be installed and signed in on the server.
-The suggestion keeps your chosen row counts, and you review its rules before generating.
-Changing a rule clears its reviewed state.
-The selected model and its generated settings are saved in the recipe, with no automatic provider fallback.
-Claude Code is also selectable if that account has access.
-
-Open **Customize fields** to edit generators, **Add rule** to choose one of six invariant templates, or **Add missing values** to configure a separate messy copy.
-Random seeds, batch sizes, rule policy, and recipe import/export are under **Advanced settings & saved recipes**.
-Drafts, completed results, and active job references are restored after a page refresh while their server artifacts remain available.
-
-## Headless use
-
-Use `--backend gateway` for generation through the shared API gateway.
-See [gateway setup and the first checked batch](docs/gateway.md) for environment variables and commands.
-
-The first real benchmark case is available at <http://192.168.1.75:8766/benchmark.html> on the LAN, or <http://localhost:8766/benchmark.html> on the server.
-See [the benchmark case report](docs/benchmark-case.md) for source provenance, measured results, limitations, and reproduction commands.
-The current benchmark presentation uses a real tau-bench retail task and generator v3, with the previous snapshot retained for comparison.
-Its diversity section shows customer profiles, email-domain and format distributions, novel baskets, and generated examples linked to actual records.
-The [retail PTC walkthrough](docs/retail-ptc.md) adds a labeled derived scenario, fresh direct-tool and PTC executions, comparison charts, model-written programs, and replay on fresh state.
-Open `/benchmark.html#retail-ptc` to present it alongside the unchanged source benchmark.
-
-For the earlier fixed car-rental PTC demonstration, see [the demo runbook](docs/ptc-demo.md).
-Start `.venv/bin/expander serve --port 8766 --ptc-run runs/ptc-live` and open <http://localhost:8766/ptc.html> for the interactive demo.
-Run `.venv/bin/expander ptc-demo runs/my-ptc-demo --backend grok` to create a dataset, execute six model-written tool programs, and export checked trajectory candidates.
-Use `--scripted` for a labeled reference run without model calls, or `--replay runs/ptc-live` to execute the saved live programs again.
+## Try database expansion without an API key
 
 ```sh
-expander import prototype.sqlite runs/my-prototype --docs api.md --tools tools.json
-expander recommend runs/my-prototype runs/recommended.json --backend grok
-# Review the recipe, edit its generators, and set reviewed rules to confirmed=true.
-expander build runs/my-prototype runs/recommended.json --output runs/builds
+.venv/bin/expander example warehouse runs/warehouse
+.venv/bin/expander build runs/warehouse runs/warehouse/recipe.json \
+  --output runs/builds --no-model
 ```
 
-Use `--no-model` on `build` to prohibit text generation and mark semantic reviews as not run.
-The starter recipe preserves existing table sizes; change the targets to add data.
-JSON recipes are shared between the CLI and browser editor.
+The seed has three warehouses and two shipments.
+The recipe adds 30 shipments, allocates unique IDs and valid warehouse references, balances three priority classes, and calculates `total = quantity × unit_price`.
+The original rows remain unchanged.
+No model calls are made.
 
-## Rules and outputs
+The command prints a build ID and report.
+Look under `runs/builds/<build-id>/` for `clean.sqlite`, `recipe.json`, `report.json`, `manifest.json`, and `environment.zip`.
+A `messy.sqlite` copy and a manifest of deliberately removed values are also included; with the default zero mess rate it matches the clean output.
+Failed builds do not publish a completed package.
 
-Six templates cover value ranges, allowed values, relationships, field ordering, capacity, and plausibility review.
-Existing SQLite constraints remain enforced independently of the editable rules.
-See [docs/recipes.md](docs/recipes.md) for parameter meanings and generator behavior.
-
-Each successful build contains:
-
-- `clean.sqlite` and `messy.sqlite`.
-- `recipe.json`, `report.json`, and `mess_manifest.json`.
-- `manifest.json` with input and artifact hashes.
-- Imported `docs.md` and `tools.json`, unchanged.
-- `calls.jsonl` when generation or semantic review used the selected model backend.
-- `environment.zip` containing the artifacts above.
-
-Failed builds publish no package.
-Inputs remain untouched, and generated databases must retain every original record.
-Current mess injection only removes nullable text values from new records and records their previous values.
-Semantic reviews are sampled assessments, not proof of dataset correctness.
-Service code is not imported or executed; testing tool behavior needs a future harness adapter.
-
-Imported snapshots, model logs, and outputs stay under `runs/` and are gitignored.
-The browser stores its current recipe and sampled schema locally to restore the draft after refresh.
-The workbench defaults to localhost and rejects cross-origin API calls.
-
-## Access from another device
-
-When the app runs on an SSH host, `127.0.0.1` in your browser refers to your own computer.
-Bind the app to the server's LAN address instead:
+## Expand your own SQLite database
 
 ```sh
-expander serve --host 192.168.1.75 --backend grok
+.venv/bin/expander import your.sqlite runs/source
 ```
 
-Then open <http://192.168.1.75:8765> from a device on the same network.
-Substitute your server's current LAN address if it differs.
-For a wildcard bind, explicitly allow the address or hostname you will use:
+This creates a seed snapshot and a starter `runs/source/recipe.json`.
+The starter keeps existing table sizes, so edit each relevant entity's `target_count` before building.
+A target count is the final table size, not the number of rows to add.
+Keep every table in the recipe, including unchanged parent tables.
 
 ```sh
-expander serve --host 0.0.0.0 --allow-host 192.168.1.75 --backend grok
+.venv/bin/expander build runs/source runs/source/recipe.json \
+  --output runs/builds --no-model
 ```
 
-Use this mode on a trusted LAN; the app has no login and can run model calls using the server's CLI account.
-Host allowlisting and same-origin checks remain enabled.
-If direct LAN access is blocked, keep the default localhost bind and forward the port from your own computer:
+Generators support sequences, references, source sampling, balanced or weighted choices, numeric/date values, text, joint model-generated fields, and derived arithmetic.
+Sample related fields together to preserve known tuples; for example, keep city, state, and ZIP together.
+Set explicit diversity targets for meaningful values, rather than counting new IDs as diversity.
+SQLite constraints and configured hard rules are checked independently of the model.
+
+See [recipe fields and rules](docs/recipes.md) and [generation behavior, diversity, and caching](docs/generation-pipeline.md).
+For the local recipe editor, run `.venv/bin/expander serve` and open `http://127.0.0.1:8765`.
+
+## Optional model-generated data
+
+Copy `.env.example` to `.env` and set your own gateway key, HTTPS base URL, and model.
+The repository-local `.env` loads automatically; explicit process environment settings take precedence.
+The real `.env`, generated datasets, responses, and credentials are excluded from Git.
+A gateway compatible with the configured structured Chat Completions interface is required.
 
 ```sh
-ssh -N -L 8765:127.0.0.1:8765 matt@192.168.1.75
+.venv/bin/expander recommend runs/source runs/recommended.json \
+  --backend gateway --add-rows 100 \
+  --guidance 'Use coherent related fields, varied scenarios, and explicit diversity targets.'
+# Inspect the proposed generators and rules before using this recipe.
+.venv/bin/expander build runs/source runs/recommended.json \
+  --output runs/builds --cache runs/model-cache
 ```
 
-Then open <http://127.0.0.1:8765> on your own computer.
-Do not start a second server on the same port if a service is already running.
+Recommendations can miss domain relationships.
+Inspect the recipe and confirm only rules you accept; do not automatically trust a model proposal.
+Use `--no-model` to prohibit generation calls, and omit `--cache` when response reuse is unwanted.
+See [gateway configuration](docs/gateway.md).
 
-For a persistent user service, adapt the address and checkout path in [deploy/environmentexpander.service](deploy/environmentexpander.service), then install it:
+## Expand tau2 retail and get executable Python tools
+
+This is the complete no-model path from a fresh checkout.
+First install the pinned upstream source and this project in a separate worker environment:
 
 ```sh
-mkdir -p ~/.config/systemd/user
-cp deploy/environmentexpander.service ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now environmentexpander
-journalctl --user -u environmentexpander -n 50
+git clone https://github.com/sierra-research/tau2-bench.git runs/tau2-upstream
+git -C runs/tau2-upstream checkout c06b07dd7c4d4ec61ba6ff9bcdf0b15dd7ef36d4
+uv venv runs/tau2-venv --python 3.13
+uv pip install --python runs/tau2-venv/bin/python \
+  -e runs/tau2-upstream -e . audioop-lts
 ```
 
-## Reproducible examples
+`audioop-lts` is needed by upstream imports on Python 3.13, including this text-only tool path.
+Keep the checkout at this revision with no modified tracked files.
+The virtual environment's Python path must be passed as written; do not resolve its symlink to a different interpreter.
+
+Generate linked retail records and publish a frozen snapshot:
 
 ```sh
-expander example car-rental runs/rental
-expander build runs/rental runs/rental/recipe.json --no-model
-expander example capacity runs/workshop
-expander build runs/workshop runs/workshop/recipe.json --no-model
-expander example grok-text runs/text-example
-expander build runs/text-example runs/text-example/recipe.json
+runs/tau2-venv/bin/python scripts/generate_retail_environment.py \
+  --checkout runs/tau2-upstream --seed 42 --output runs/retail-expanded
 ```
 
-The Grok example exercises text generation, semantic review, and deliberate missing descriptions.
-See [examples/scaling/README.md](examples/scaling/README.md) for the inputs, expected checks, and live test results.
+This generator adds one seed-sized cohort: with the pinned source, 500 customers and 1,000 orders.
+It preserves the original catalog and records, uses source vocabulary and geographic tuples, recombines available variants, and validates references, payment histories, and customer quality.
+It makes no model calls, but it also does not invent new vocabulary or guarantee every possible domain invariant.
+The full generated records are in `runs/retail-expanded/generated/`; executable frozen inputs are in `runs/retail-expanded/snapshot/`.
 
-## Development
+Export every registered retail tool:
 
 ```sh
-.venv/bin/python -m playwright install chromium
+.venv/bin/python -m expander.tool_adapter \
+  --snapshot runs/retail-expanded/snapshot --checkout runs/tau2-upstream \
+  --output runs/python-tools
+```
+
+This produces `runs/python-tools/retail_python/` and `runs/python-tools/retail_python.zip`.
+The bundle contains the expanded database, all 16 registered tools as callable Python methods, schemas, policy, license, source hashes, and setup instructions.
+The exporter reads the registered schemas and emits bindings to the original implementations.
+No LLM chooses how each tool works.
+These are JSON-compatible bindings with structured error observations, not dependency-free copies of upstream classes.
+
+Call the functions from the repository root and look up a newly generated customer:
+
+```python
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "runs/python-tools")
+from retail_python import ToolFunctions
+
+additions = json.loads(Path("runs/retail-expanded/generated/additions.json").read_text())
+customer_id = next(user_id for user_id, user in additions["users"].items() if user["orders"])
+
+with ToolFunctions("runs/tau2-upstream", python="runs/tau2-venv/bin/python") as tools:
+    print(tools.calculate(expression="2 + 3"))
+    customer = tools.get_user_details(user_id=customer_id)
+    print(customer["orders"])
+```
+
+Every instance and reset reconstructs private state.
+Changes do not rewrite the frozen database.
+Keep the project runtime, worker dependencies, and pinned checkout when using the exported bundle on another machine.
+The raw functions do not enforce conversational confirmation by themselves; the task runner supplies that layer.
+
+Validate every exported retail method against direct dispatch:
+
+```sh
+.venv/bin/python scripts/validate_python_adapter.py \
+  --bundle runs/python-tools/retail_python --checkout runs/tau2-upstream \
+  --python runs/tau2-venv/bin/python --output runs/adapter-validation.json
+```
+
+The check compares returned observations and complete resulting state for all registered methods, including native rejection paths, then verifies reset and snapshot preservation.
+It is adapter validation, not a benchmark score for 16 successful business workflows.
+See [Python tool export](docs/python-tool-adapter.md), [runtime isolation and limits](docs/environment-runtime.md), and [model-generated retail/airline records](docs/deepseek-environments.md).
+
+## Rollouts, rewards, and training statistics
+
+Prepare cancellation tasks from the retail snapshot above:
+
+```sh
+.venv/bin/python -m training prepare \
+  --snapshots runs/retail-expanded/snapshot --checkout runs/tau2-upstream \
+  --output runs/retail-tasks.jsonl --per-domain 2 --split dev
+.venv/bin/python -m training run \
+  --tasks runs/retail-tasks.jsonl --checkout runs/tau2-upstream \
+  --python runs/tau2-venv/bin/python --output runs/retail-rollouts \
+  --policy scripted --control reference --modes direct ptc
+```
+
+The scripted control checks the task machinery; it is not a model-performance result or learner training data.
+Use `--policy gateway` for fresh teacher episodes, or connect an external learner through `PolicySample` and `collect_group`.
+The current task profile evaluates cancellation/refund effects, ownership, confirmation, structured claims, and preservation of unrelated state.
+It does not implement general conversational judging, all retail/airline workflows, or official tau² scoring.
+
+Each run saves durable SQLite statistics and JSON exports, including turn kinds, tool calls, PTC source lines, actual reported token usage, latency, state hashes, policy errors, verification, and separate reward terms.
+Python lexical-token counts are distinct from model tokens; missing model usage remains unknown.
+Your trainer supplies the sampler, tokenizer, differentiable loss, model, and optimizer.
+No optimizer or trained checkpoint is bundled here.
+See [the trainer-neutral interface](training/README.md).
+
+## Checks and repository layout
+
+```sh
 .venv/bin/python -m pytest -q
-.venv/bin/ruff check expander tests
-.venv/bin/ruff format --check expander tests
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
 ```
 
-See [PLAN.md](PLAN.md) for current scope and remaining work.
+Browser tests require a Chromium installation: `.venv/bin/python -m playwright install chromium`.
+Core tests use synthetic fixtures and make no model calls.
+Tests requiring optional local benchmark artifacts skip when those artifacts are absent.
+
+- `expander/`: generation, validation, snapshots, worker runtime, Python tool exporter, and local recipe editor.
+- `expander/example_data/`: reproducible seeds and recipes.
+- `scripts/`: complete retail generation and validation commands.
+- `training/`: task runner, evaluator, reward configuration, statistics store, and learner batch interfaces.
+- `tests/`: automated checks.
+- `docs/`: usage and implementation guides.
+
+Generated runs, model logs, credentials, presentation sites, and tunnel configuration are kept outside the published source.

@@ -116,6 +116,9 @@ def freeze(root, checkout):
 
 
 def main():
+    from .config import load_project_env
+
+    load_project_env()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--key-file", type=Path)
     parser.add_argument("--checkout", type=Path, required=True)
@@ -130,7 +133,7 @@ def main():
         os.environ["EXPANDER_GATEWAY_API_KEY"] = args.key_file.read_text().strip()
     if not os.environ.get("EXPANDER_GATEWAY_API_KEY", "").strip():
         parser.error("Set EXPANDER_GATEWAY_API_KEY or supply a private --key-file")
-    os.environ["EXPANDER_GATEWAY_BASE_URL"] = "https://gateway.huanzhimao.com/v1"
+    os.environ["EXPANDER_GATEWAY_BASE_URL"] = "https://gateway.huanzhimao.com:8443/v1"
     os.environ["EXPANDER_GATEWAY_MODEL"] = "deepseek-flash"
     os.environ["EXPANDER_GATEWAY_MAX_TOKENS"] = "32768"
     os.environ["EXPANDER_GATEWAY_STREAM"] = "1"

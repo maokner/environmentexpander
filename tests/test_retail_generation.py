@@ -204,3 +204,42 @@ def test_audit_rejects_reused_tracking():
     )
     order["fulfillments"][0]["tracking_id"] = ["seed-tracking"]
     assert validate_generated(original, expanded, manifest)["errors"]["tracking_reuse"] == 1
+
+
+def test_upstream_user_ids_filtered_payments_and_globally_novel_names():
+    from expander.customer_identity import placeholder_domain
+
+    original = seed_data()
+    for key, user in original["users"].items():
+        user["user_id"] = key
+    original["users"]["u0"]["payment_methods"]["seed-card"] = {
+        "id": "seed-card",
+        "source": "credit_card",
+        "brand": "visa",
+        "last_four": "1234",
+    }
+    keys = ["new1", "new2", "new3"]
+    expanded, manifest = generate_retail(original, keys, seed=23, payment_sources=("credit_card",))
+    seed_names = {
+        (u["name"]["first_name"], u["name"]["last_name"]) for u in original["users"].values()
+    }
+    new_names = []
+    for key in keys:
+        user = expanded["users"][key]
+        assert user["user_id"] == key
+        assert {p["source"] for p in user["payment_methods"].values()} == {"credit_card"}
+        assert not placeholder_domain(user["email"].split("@")[-1])
+        pair = (user["name"]["first_name"], user["name"]["last_name"])
+        assert pair not in seed_names
+        new_names.append(pair)
+    assert len(set(new_names)) == len(keys)
+    assert manifest["validation"]["errors"] == {}
+    assert not manifest["opening_gift_balances"]
+
+
+def test_finite_name_vocabulary_fails_before_generation_when_exhausted():
+    original = seed_data()
+    for user in original["users"].values():
+        user["name"]["first_name"] = "Alex"
+    with pytest.raises(ValueError, match="name vocabulary"):
+        generate_retail(original, ["new1", "new2", "new3"])

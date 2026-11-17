@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .spec import Recipe
 
-NAMES = ("car-rental", "capacity", "grok-text")
+NAMES = ("warehouse", "car-rental", "capacity", "grok-text")
 
 
 def create_example(name, destination):

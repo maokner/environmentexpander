@@ -56,12 +56,19 @@ def read_stream(response):
     }
 
 
-def generate(prompt, output_model, timeout):
+def generate(prompt, output_model, timeout, *, max_tokens_override=None, temperature=None):
+    from .config import load_project_env
+
+    load_project_env()
     key = os.environ.get("EXPANDER_GATEWAY_API_KEY", "").strip()
     base_url = os.environ.get("EXPANDER_GATEWAY_BASE_URL", "").strip().rstrip("/")
     model = os.environ.get("EXPANDER_GATEWAY_MODEL", "deepseek-flash").strip()
     try:
-        max_tokens = int(os.environ.get("EXPANDER_GATEWAY_MAX_TOKENS", "8192"))
+        max_tokens = (
+            int(os.environ.get("EXPANDER_GATEWAY_MAX_TOKENS", "8192"))
+            if max_tokens_override is None
+            else int(max_tokens_override)
+        )
     except ValueError:
         raise ValueError("EXPANDER_GATEWAY_MAX_TOKENS must be an integer") from None
     if not 1 <= max_tokens <= 65536:
@@ -86,6 +93,10 @@ def generate(prompt, output_model, timeout):
         "response_format": {"type": "json_object"},
         "max_tokens": max_tokens,
     }
+    if temperature is not None:
+        if type(temperature) not in {int, float} or not 0 <= temperature <= 2:
+            raise ValueError("temperature must be between 0 and 2")
+        body["temperature"] = temperature
     thinking = os.environ.get("EXPANDER_GATEWAY_THINKING", "").strip()
     if thinking:
         if thinking not in {"enabled", "disabled"}:
@@ -140,8 +151,10 @@ def generate(prompt, output_model, timeout):
         "usage": envelope.get("usage"),
         "generation_settings": {
             "model": model,
+            "base_url": base_url,
             "max_tokens": max_tokens,
             "stream": streaming,
             "thinking": thinking or "provider_default",
+            "temperature": temperature if temperature is not None else "provider_default",
         },
     }

@@ -96,6 +96,8 @@ def email_style(user):
         expected = local_part(user["name"], style, "")
         if local == expected or (style == 6 and re.fullmatch(re.escape(expected) + r"\d+", local)):
             return FORMATS[style]
+        if style not in {0, 6} and re.fullmatch(re.escape(expected) + r"\d+", local):
+            return FORMATS[style]
     return "other"
 
 

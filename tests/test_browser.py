@@ -133,50 +133,6 @@ def test_model_backend_selection_is_saved_with_recipe(page):
     )
 
 
-@pytest.mark.parametrize("offline", [False, True])
-def test_presentation_navigation_and_offline_support(page, live_server, offline):
-    from pathlib import Path
-
-    address = (
-        (Path(__file__).parents[1] / "expander/web/presentation.html").as_uri()
-        if offline
-        else live_server + "/presentation.html"
-    )
-    errors = []
-    page.on("pageerror", lambda error: errors.append(str(error)))
-    page.on(
-        "console", lambda message: errors.append(message.text) if message.type == "error" else None
-    )
-    page.goto(address)
-    expect(page.locator(".slide:visible")).to_have_count(1)
-    expect(page.locator("#page-info")).to_have_text("01 / 17")
-    expect(page.get_by_role("button", name="Previous slide")).to_be_disabled()
-    page.keyboard.press("ArrowRight")
-    expect(page.locator("#page-info")).to_have_text("02 / 17")
-    page.keyboard.press("ArrowLeft")
-    expect(page.locator("#page-info")).to_have_text("01 / 17")
-    page.get_by_role("button", name="All slides").click()
-    page.locator(".index-list button").filter(has_text="Capacity example").click()
-    expect(page.locator(".slide:visible h2")).to_contain_text("seats")
-    page.reload()
-    expect(page.locator(".slide:visible h2")).to_contain_text("seats")
-    page.keyboard.press("End")
-    expect(page.get_by_role("button", name="Next slide")).to_be_disabled()
-    page.keyboard.press("Home")
-    for width in (1440, 728, 390):
-        page.set_viewport_size({"width": width, "height": 900})
-        for index in range(17):
-            page.evaluate("location.hash = '#slide-' + " + str(index + 1))
-            expect(page.locator("#page-info")).to_have_text(f"{index + 1:02d} / 17")
-            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (
-                width,
-                index,
-            )
-    page.emulate_media(media="print")
-    expect(page.locator(".slide:visible")).to_have_count(17)
-    assert not errors
-
-
 @pytest.fixture
 def ordinary_database(tmp_path):
     import sqlite3

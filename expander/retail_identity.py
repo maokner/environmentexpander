@@ -3,7 +3,7 @@
 import re
 import unicodedata
 
-DOMAINS = ("gmail.com", "outlook.com", "yahoo.com", "icloud.com", "proton.me", "example.com")
+DOMAINS = ("gmail.com", "outlook.com", "yahoo.com", "icloud.com", "proton.me", "fastmail.com")
 FORMATS = (
     "first.last",
     "first_last",

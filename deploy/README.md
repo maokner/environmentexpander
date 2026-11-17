@@ -1,37 +1,19 @@
-# Local demo and tunnel
+# Optional local workbench service
 
-The research walkthrough runs on this machine at `http://127.0.0.1:8767`.
-Cloudflare Tunnel forwards `https://test.matusha.xyz` to that loopback address.
-Use `test.matusha.xyz` for tunnel demonstrations in this project.
-The previous content at that hostname was explicitly retired by Matt.
-This setup does not host the website on ChatGPT Sites.
-
-Install the two user services from this directory:
+The CLI and Python interfaces need no server.
+For a persistent local recipe editor, adapt `environmentexpander.service` to the checkout and Python environment on your machine.
+The template binds loopback on port 8765.
 
 ```sh
-cp deploy/environmentexpander-demo.service deploy/environmentexpander-demo-tunnel.service ~/.config/systemd/user/
+mkdir -p ~/.config/systemd/user
+cp deploy/environmentexpander.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now environmentexpander-demo environmentexpander-demo-tunnel
+systemctl --user enable --now environmentexpander
 ```
 
-The tunnel credentials and ingress configuration stay outside Git under `~/.config/environmentexpander/cloudflared/`.
-The current tunnel ID is `cd4b2be5-5806-4ff6-9bc5-74f6f5983a1b`.
-Its ingress configuration maps `test.matusha.xyz` to `http://127.0.0.1:8767` and ends with an HTTP 404 catch-all.
-No account certificate, API key, tunnel secret or token belongs in this repository.
-The credentials file is owner-readable only.
-The existing workbench on port 8766 and unrelated services are separate from this demo.
-
-```sh
-systemctl --user status environmentexpander-demo environmentexpander-demo-tunnel
-journalctl --user -u environmentexpander-demo -n 50
-journalctl --user -u environmentexpander-demo-tunnel -n 50
-```
-
-User lingering is enabled on the current host, so these services persist after the SSH session ends.
-The demo service binds only loopback, restarts on failure, and has a read-only view of the repository and home directory.
-The browser can run only the fixed demo checks and read allowlisted artifacts.
-It cannot submit arbitrary Python, call a model, launch a container, approve datasets or change source artifacts.
-
-After editing server code, restart `environmentexpander-demo`.
-Static assets and completed data artifacts are read from disk without a build step.
-The application polls generation progress and switches from the labeled initial pilot to each completed larger domain automatically.
+The editor is available at `http://127.0.0.1:8765`.
+Gateway settings can come from the repository-local `.env`; protect its permissions and keep it out of Git.
+The application has no user login and should not be exposed publicly with operator credentials.
+Host and origin checks are enabled, but they are not authentication.
+Use SSH port forwarding when accessing the editor from another machine.
+Presentation-site and tunnel configuration are intentionally local and are not part of this source distribution.

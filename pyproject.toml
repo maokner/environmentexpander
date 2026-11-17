@@ -5,9 +5,9 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "environmentexpander"
 version = "0.1.0"
-description = "Expand existing SQLite environments using reviewed recipes"
+description = "Expand databases, preserve their constraints, and export executable tau2 tool bindings"
 requires-python = ">=3.11"
-dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1", "pydantic>=2.8,<3"]
+dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1", "pydantic>=2.8,<3", "python-dotenv>=1.0,<2"]
 
 [project.optional-dependencies]
 benchmark = ["litellm>=1.41,<2"]
@@ -17,13 +17,17 @@ dev = ["pytest>=8", "httpx2>=2.16", "ruff>=0.9", "playwright>=1.50"]
 expander = "expander.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["expander*"]
+include = ["expander*", "training*"]
+exclude = ["training.tests*"]
 
 [tool.setuptools.package-data]
 expander = ["web/*", "example_data/*"]
+training = ["configs/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 100
+# Generated downloadable bundles are validated by parsing and real-tool parity tests.
+extend-exclude = ["demos/pipeline/site/downloads"]

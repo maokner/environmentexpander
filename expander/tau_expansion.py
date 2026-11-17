@@ -5,8 +5,11 @@ import copy
 import hashlib
 import importlib
 import json
+import math
+import random
 import subprocess
 import threading
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time
 from decimal import Decimal
@@ -17,6 +20,7 @@ from pydantic import Field, create_model
 
 from . import model_cli
 from .customer_identity import DOMAINS, FORMATS, customer_quality
+from .diversity import environment_diversity
 from .spec import Model
 
 _IMPORT_LOCK = threading.Lock()
@@ -187,6 +191,7 @@ def audit_order(order, user, data, original, check):
         variant = product.get("variants", {}).get(item["item_id"])
         check(variant is not None, f"Unknown product variant: {key}")
         if variant:
+            check(variant.get("available", True), f"Unavailable catalog variant: {key}")
             check(
                 item["name"] == product["name"] and item["options"] == variant["options"],
                 f"Catalog mismatch: {key}",
@@ -251,8 +256,8 @@ def audit_reservation(row, user, data, additions, check):
     check(row["status"] is None, f"Pilot expects active reservations: {key}")
     check(0 <= row["nonfree_baggages"] <= row["total_baggages"], f"Invalid baggage: {key}")
     created = datetime.fromisoformat(row["created_at"])
-    expected = 50 * row["nonfree_baggages"] + (
-        30 * len(row["passengers"]) if row["insurance"] == "yes" else 0
+    expected = 5000 * row["nonfree_baggages"] + (
+        3000 * len(row["passengers"]) if row["insurance"] == "yes" else 0
     )
     for passenger in row["passengers"]:
         check(
@@ -285,7 +290,7 @@ def audit_reservation(row, user, data, additions, check):
                 segment["price"] == day.get("prices", {}).get(cabin),
                 f"Reservation fare mismatch: {key}",
             )
-        expected += segment["price"] * len(row["passengers"])
+        expected += money(segment["price"]) * len(row["passengers"])
     check(
         row["flight_type"] == "one_way" and previous == row["destination"],
         f"Pilot expects connected one-way itinerary: {key}",
@@ -298,7 +303,10 @@ def audit_reservation(row, user, data, additions, check):
             f"Pilot requires credit card payment: {key}",
         )
         paid += money(payment["amount"])
-    check(paid == money(expected), f"Reservation payment total mismatch: {key}")
+    check(
+        paid == expected,
+        f"Reservation payment total mismatch: {key}; paid {paid / 100:.2f}, expected {expected / 100:.2f} including fares, baggage and insurance",
+    )
 
 
 class BasketPlan(Model):
@@ -306,12 +314,31 @@ class BasketPlan(Model):
 
 
 def retail_context(source, batch):
-    products = list(source["products"].items())
-    offset = batch * 5 % len(products)
+    # Cover all eligible products per cycle, reshuffle partners each cycle, and
+    # rotate each product's variants beyond the former first-six cutoff.
+    products = sorted(
+        (pid, product)
+        for pid, product in source["products"].items()
+        if any(v.get("available", True) for v in product["variants"].values())
+    )
+    if len(products) < 2:
+        raise ValueError("Retail generation needs at least two products with available variants")
+    windows = math.ceil(len(products) / 5)
+    cycle, window = divmod(batch, windows)
+    random.Random(f"catalog:{cycle}").shuffle(products)
+    offset = window * 5
     catalog = {}
-    for pid, product in (products + products)[offset : offset + 5]:
+    selected = (products + products)[offset : offset + min(5, len(products))]
+    for pid, product in selected:
         product = copy.deepcopy(product)
-        product["variants"] = dict(list(product["variants"].items())[:6])
+        variants = sorted(
+            (iid, variant)
+            for iid, variant in product["variants"].items()
+            if variant.get("available", True)
+        )
+        random.Random(f"variants:{pid}").shuffle(variants)
+        start = cycle * 6 % len(variants)
+        product["variants"] = dict((variants + variants)[start : start + min(6, len(variants))])
         catalog[pid] = product
     variants = {key for product in catalog.values() for key in product["variants"]}
     forbidden = [
@@ -338,7 +365,9 @@ def validate_basket_plan(plan, context, count):
         raise ValueError(f"Basket plan must contain exactly {count} baskets")
     for index, basket in enumerate(plan.baskets):
         if len(basket) not in (2, 3) or not all(
-            pid in catalog and variant in catalog[pid]["variants"]
+            pid in catalog
+            and variant in catalog[pid]["variants"]
+            and catalog[pid]["variants"][variant].get("available", True)
             for pid, variant in basket.items()
         ):
             raise ValueError(
@@ -369,7 +398,9 @@ def basket_plan_prompt(context, count, batch):
 
 def generation_prompt(domain, source, batch, users_per_batch=2):
     prefix = f"exp_{domain}_{batch:02d}"
-    samples = {k: [next(iter(rows.values()))] for k, rows in source.items()}
+    samples = {
+        k: [list(rows.values())[batch % len(rows)]] if rows else [] for k, rows in source.items()
+    }
     if domain == "retail":
         samples.update(retail_context(source, batch))
         instructions = (
@@ -389,6 +420,8 @@ def generation_prompt(domain, source, batch, users_per_batch=2):
         )
     else:
         # A compact source example is enough; the model writes every new flight field.
+        if not samples["flights"]:
+            raise ValueError("Airline generation requires a source flight example")
         flight = copy.deepcopy(samples["flights"][0])
         flight["dates"] = {k: v for k, v in flight["dates"].items() if v["status"] == "available"}
         flight["dates"] = dict(list(flight["dates"].items())[:2])
@@ -414,6 +447,25 @@ def generation_prompt(domain, source, batch, users_per_batch=2):
             )
             + ". "
         )
+    identity_rng = random.Random(f"identity:{domain}:{batch}")
+    domains = [
+        DOMAINS[(batch * users_per_batch + i) % len(DOMAINS)] for i in range(users_per_batch)
+    ]
+    formats = [
+        FORMATS[(batch * users_per_batch + i) % len(FORMATS)] for i in range(users_per_batch)
+    ]
+    identity_rng.shuffle(domains)
+    identity_rng.shuffle(formats)
+    identity_slots = [
+        {"domain": provider, "format": style}
+        for provider, style in zip(domains, formats, strict=True)
+    ]
+    generated_users = [u for uid, u in source["users"].items() if uid.startswith("exp_")]
+    concentration = {}
+    for group, field in (("name", "first_name"), ("name", "last_name"), ("address", "city")):
+        concentration[field] = Counter(
+            u.get(group, {}).get(field, "") for u in generated_users
+        ).most_common(12)
     return (
         "You are generating NEW ENVIRONMENT DATABASE RECORDS, not solutions or generation code. "
         "Return only new records in the exact source database schema. Never include existing records. "
@@ -425,8 +477,13 @@ def generation_prompt(domain, source, batch, users_per_batch=2):
         + "Email quality is mandatory: no example.com/org/net, batch subdomains, .test or .invalid placeholders. "
         + "These are fictional contact fields, never send email to them. Use at least four different plausible provider domains per ten users (one per user for smaller batches), no domain over 40%, and at least three different name-derived local-part formats (two for batches of two). "
         + f"Provider examples: {list(DOMAINS)}. Local-part formats: {list(FORMATS)}. Mix providers and formats independently; avoid cycling a single template. "
+        + "Use these diverse email domain/format assignments once each for the new customers; invent the actual names and local parts yourself: "
+        + json.dumps(identity_slots)
         + "All users link only to their newly generated orders/reservations. "
         + "Every payment_history reference MUST copy the EXACT dictionary key of that user's payment_methods entry. Do not invent a separate transaction ID for this reference. "
+        + "Prefer underrepresented names and locations while keeping city/state/ZIP coherent. "
+        + "These are the most common values in accepted generated customers, with counts; avoid repeatedly choosing them: "
+        + json.dumps(concentration)
         + "Avoid these name+ZIP identities from already generated customers: "
         + json.dumps(
             [
@@ -467,6 +524,8 @@ def run(
     db_model.model_validate(original)
     root.mkdir(parents=True, exist_ok=resume)
     configuration = {
+        "generator_version": 3,
+        "staged_baskets": staged_baskets,
         "source_revision": revision,
         "source_hash": digest(original),
         "domain": domain,
@@ -509,6 +568,11 @@ def run(
         quality = customer_quality(current, additions)
         if not quality["passed"]:
             raise ValueError("Customer quality: " + "; ".join(quality["errors"]))
+        cohort_quality = customer_quality(
+            original, {"users": {**combined["users"], **additions["users"]}}
+        )
+        if not cohort_quality["passed"]:
+            raise ValueError("Cohort customer quality: " + "; ".join(cohort_quality["errors"]))
         result = audit(current, additions, domain)
         if not result["passed"]:
             raise ValueError("; ".join(result["errors"][:20]))
@@ -544,8 +608,6 @@ def run(
         feedback = ""
         active_plan = None
         planning_error = ""
-        with commit_lock:
-            prompt = generation_prompt(domain, current, batch, users_per_batch)
         first_attempt = 0
         while (root / f"batch-{batch:02d}-attempt-{first_attempt:02d}").exists():
             first_attempt += 1
@@ -554,11 +616,15 @@ def run(
             attempt_dir.mkdir()
             additions = None
             try:
+                with commit_lock:
+                    prompt = generation_prompt(domain, current, batch, users_per_batch)
+                    context = (
+                        retail_context(current, batch)
+                        if staged_baskets and domain == "retail"
+                        else None
+                    )
                 writer_prompt = prompt + feedback
                 if staged_baskets and domain == "retail":
-                    with commit_lock:
-                        context = retail_context(current, batch)
-                        prompt = generation_prompt(domain, current, batch, users_per_batch)
                     if active_plan is not None:
                         try:
                             validate_basket_plan(active_plan, context, users_per_batch * 2)
@@ -649,6 +715,9 @@ def run(
     result = audit(original, combined, domain)
     if not result["passed"]:
         raise ValueError("Combined expansion failed validation: " + "; ".join(result["errors"]))
+    cohort_quality = customer_quality(original, combined)
+    if not cohort_quality["passed"]:
+        raise ValueError("Final customer quality failed: " + "; ".join(cohort_quality["errors"]))
     save(root / "additions.json", combined)
     save(root / "expanded.json", current)
     report = {
@@ -667,7 +736,8 @@ def run(
         "selected_source_task_ids": chosen,
         "tasks_hash": digest(tasks),
         "validation": {**result, "upstream_schema_passed": True},
-        "customer_quality": customer_quality(original, combined),
+        "customer_quality": cohort_quality,
+        "diversity": environment_diversity(original, combined, domain),
         "generation_config": configuration,
         "attempts": attempts,
         "reference_solution_replay": "not_run_pending_human_review",
