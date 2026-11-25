@@ -13,6 +13,7 @@ from . import model_cli
 from .database import composite_references, public_row
 from .database import quote as q
 from .diversity import normalized
+from .hidden_rules import same
 from .spec import TEMPLATE_FIELD, Model
 
 
@@ -269,9 +270,22 @@ def derived_value(gen, raw, column, label):
     return float(value.quantize(Decimal(1).scaleb(-gen.precision)))
 
 
-def derive_fields(candidate, entity, writable):
+def conditional_value(gen, raw, rng):
+    """Weighted choice using the first case whose tested inputs all match."""
+    weights = next(
+        (
+            case.weights
+            for case in gen.cases
+            if all(same(raw[name], value) for name, value in case.when.items())
+        ),
+        gen.weights,
+    )
+    return rng.choices(gen.values, weights=weights, k=1)[0]
+
+
+def derive_fields(candidate, entity, writable, rng=None):
     values = entity.generators | entity.context
-    pending = {name: gen for name, gen in values.items() if gen.kind == "derived"}
+    pending = {name: gen for name, gen in values.items() if gen.kind in {"derived", "conditional"}}
     while pending:
         ready = [
             name for name, gen in pending.items() if all(field in candidate for field in gen.inputs)
@@ -280,12 +294,15 @@ def derive_fields(candidate, entity, writable):
             raise ValueError(f"Cyclic derived field dependencies in {entity.table}")
         for name in ready:
             gen = pending.pop(name)
-            candidate[name] = derived_value(
-                gen,
-                {field: candidate[field] for field in gen.inputs},
-                writable.get(name),
-                f"{entity.table}.{name}",
-            )
+            raw = {field: candidate[field] for field in gen.inputs}
+            if gen.kind == "conditional":
+                if rng is None:
+                    raise ValueError(f"Conditional field {entity.table}.{name} needs a sampler")
+                candidate[name] = conditional_value(gen, raw, rng)
+            else:
+                candidate[name] = derived_value(
+                    gen, raw, writable.get(name), f"{entity.table}.{name}"
+                )
 
 
 def rederivable(entity):

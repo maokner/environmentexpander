@@ -168,7 +168,7 @@ def validate_relationships(recipe, schema):
             path = lookup_path(tables, entity.table, gen.via)
             check_fields(path[-1][1], [gen.target_field])
             first = entity.generators.get(gen.via[0])
-            if first is None or first.kind in {"derived", "lookup"}:
+            if first is None or first.kind in {"derived", "conditional", "lookup"}:
                 raise ValueError(f"{entity.table}.{name}: a lookup starts from a sampled field")
         for group in entity.generation_groups:
             check_fields(table := entity.table, group.match.values())
@@ -198,7 +198,8 @@ def validate_relationships(recipe, schema):
         generators = entities[rule.parent].generators
         inputs = set(rule.fields.values()) | set(rule.copied_fields.values())
         if any(
-            key not in generators or generators[key].kind in {"derived", "lookup"} for key in inputs
+            key not in generators or generators[key].kind in {"derived", "conditional", "lookup"}
+            for key in inputs
         ):
             raise ValueError(
                 f"{rule.id}: parent inputs must be writable and available before derivation"
@@ -212,7 +213,7 @@ def validate_relationships(recipe, schema):
             {
                 name
                 for name, gen in entity.generators.items()
-                if gen.kind not in {"derived", "text", "model", "lookup"}
+                if gen.kind not in {"derived", "conditional", "text", "model", "lookup"}
             }
             - outputs
             - unavailable[table]

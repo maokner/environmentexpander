@@ -6,11 +6,24 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .coverage import SqliteBehavior
+from .hidden_rules import HiddenRule
 
 MAX_ADDED_ROWS = 100_000
 # Placeholders in a derived text template: {name} or {name|filter}.
 TEMPLATE_FIELD = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)(?:\|(lower|upper|slug))?\}")
-CONTEXT_KINDS = {"choice", "integer", "number", "date", "pattern", "lookup", "derived"}
+CONTEXT_KINDS = {
+    "choice",
+    "integer",
+    "number",
+    "date",
+    "pattern",
+    "lookup",
+    "derived",
+    "conditional",
+}
+# Kinds computed after sampling from other values in the same row, in dependency order.
+DEPENDENT_KINDS = {"derived", "conditional"}
+Scalar = str | int | float | None
 
 
 class Model(BaseModel):
@@ -90,6 +103,13 @@ class Rule(Model):
         return self
 
 
+class ConditionalCase(Model):
+    """Weights used when every named input equals its value; the first matching case wins."""
+
+    when: dict[str, Scalar] = Field(min_length=1)
+    weights: list[float] = Field(min_length=1)
+
+
 class Generator(Model):
     kind: Literal[
         "sequence",
@@ -105,6 +125,7 @@ class Generator(Model):
         "bound",
         "pattern",
         "lookup",
+        "conditional",
     ] = "sample"
     min: float = 0
     max: float = 100
@@ -127,6 +148,8 @@ class Generator(Model):
     # Lookups follow declared single-column foreign keys from this row, hop by hop,
     # and read target_field from the last row reached.
     via: list[str] = Field(default_factory=list, max_length=5)
+    # Conditional choices: weights per matching case of the inputs, else the default weights.
+    cases: list[ConditionalCase] = Field(default_factory=list, max_length=50)
     guidance: str = ""
     start: str = "2026-01-01"
     days: int = Field(default=365, ge=0, le=36500)
@@ -139,14 +162,39 @@ class Generator(Model):
             raise ValueError("Choice generator needs values")
         if self.weights and self.sampling == "coverage":
             raise ValueError("Weighted choice and balanced coverage cannot be combined")
-        if self.weights and (
-            self.kind != "choice"
-            or len(self.weights) != len(self.values)
-            or any(w <= 0 for w in self.weights)
+        if (
+            self.weights
+            and self.kind == "choice"
+            and (len(self.weights) != len(self.values) or any(w <= 0 for w in self.weights))
         ):
             raise ValueError("Choice weights must be positive and match the values")
+        if self.weights and self.kind not in {"choice", "conditional"}:
+            raise ValueError("Only choice and conditional generators take weights")
+        if self.cases and self.kind != "conditional":
+            raise ValueError("Only conditional generators take cases")
+        if self.kind == "conditional":
+            if not self.values or len(set(map(repr, self.values))) != len(self.values):
+                raise ValueError("A conditional generator needs distinct values")
+            if not self.inputs or len(self.inputs) > 5 or len(set(self.inputs)) != len(self.inputs):
+                raise ValueError("A conditional generator needs one to five distinct inputs")
+            if self.sampling != "frequency":
+                raise ValueError("Conditional generators sample by weight, not coverage")
+            for weights in [self.weights] + [case.weights for case in self.cases]:
+                if (
+                    len(weights) != len(self.values)
+                    or any(w < 0 for w in weights)
+                    or sum(weights) <= 0
+                ):
+                    raise ValueError(
+                        "Conditional weights must match the values, be nonnegative "
+                        "and have a positive total"
+                    )
+            if any(not set(case.when) <= set(self.inputs) for case in self.cases):
+                raise ValueError("Conditional cases may only test the generator's inputs")
         if self.kind == "reference" and not (self.target_table and self.target_field):
             raise ValueError("Reference generator needs a target table and field")
+        if self.inputs and self.kind not in DEPENDENT_KINDS:
+            raise ValueError("Only derived and conditional generators take inputs")
         if self.kind == "derived" and (
             not self.inputs or (self.operation == "difference" and len(self.inputs) != 2)
         ):
@@ -233,13 +281,13 @@ class Entity(Model):
             if not name.isidentifier() or gen.kind not in CONTEXT_KINDS:
                 raise ValueError(f"Context {name} must be an identifier with a computable kind")
         for field, gen in values.items():
-            if gen.kind == "derived" and any(
+            if gen.kind in DEPENDENT_KINDS and any(
                 name not in values or name == field for name in gen.inputs
             ):
                 raise ValueError(
-                    "Derived inputs must reference other writable fields in the same row"
+                    f"{gen.kind.capitalize()} inputs must reference other fields in the same row"
                 )
-        pending = {field for field, gen in values.items() if gen.kind == "derived"}
+        pending = {field for field, gen in values.items() if gen.kind in DEPENDENT_KINDS}
         while pending:
             ready = {field for field in pending if not pending.intersection(values[field].inputs)}
             if not ready:
@@ -361,6 +409,8 @@ class Recipe(Model):
     mess_targets: list[str] = Field(default_factory=list)
     # Reviewed behavioral coverage; every behavior must pass for a build to publish.
     coverage: list[SqliteBehavior] = Field(default_factory=list)
+    # Reviewed regularities planted in generated rows and kept out of agent-facing text.
+    hidden_rules: list[HiddenRule] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def unique(self):
@@ -368,7 +418,16 @@ class Recipe(Model):
             [e.table for e in self.entities],
             [r.id for r in self.rules + self.eligible_references + self.owned_children],
             [b.id for b in self.coverage],
+            [h.id for h in self.hidden_rules],
         ):
             if len(set(items)) != len(items):
                 raise ValueError("Duplicate table or rule ID")
+        planted = {f"{rule.table}.{rule.effect.field}" for rule in self.hidden_rules} | {
+            f"{rule.table}.{clause.field}"
+            for rule in self.hidden_rules
+            for clause in rule.among + rule.when
+            if not clause.via
+        }
+        if planted.intersection(self.mess_targets):
+            raise ValueError("Mess targets cannot include fields that a hidden rule measures")
         return self

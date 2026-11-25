@@ -1,0 +1,778 @@
+{
+  "version": 1,
+  "name": "Hotel reservations with planted hidden rules",
+  "backend": "grok",
+  "seed": 20261125,
+  "batch_size": 100,
+  "model_attempts": 3,
+  "max_attempts": 10,
+  "unresolved_policy": "block",
+  "entities": [
+    {
+      "table": "bookings",
+      "target_count": 4000,
+      "generators": {
+        "id": {
+          "kind": "sequence",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": null,
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        },
+        "guest_id": {
+          "kind": "reference",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": "guests",
+          "target_field": "id",
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        },
+        "hotel_id": {
+          "kind": "reference",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": "hotels",
+          "target_field": "id",
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        },
+        "nights": {
+          "kind": "integer",
+          "min": 1.0,
+          "max": 7.0,
+          "values": [],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": null,
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        },
+        "status": {
+          "kind": "conditional",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [
+            "confirmed",
+            "declined"
+          ],
+          "weights": [
+            1.0,
+            0.0
+          ],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": null,
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [
+            "hotel_tier",
+            "guest_loyalty"
+          ],
+          "template": "",
+          "pattern": "",
+          "via": [],
+          "cases": [
+            {
+              "when": {
+                "hotel_tier": "signature",
+                "guest_loyalty": "none"
+              },
+              "weights": [
+                0.0,
+                1.0
+              ]
+            }
+          ],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        },
+        "room_upgraded": {
+          "kind": "conditional",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [
+            0,
+            1
+          ],
+          "weights": [
+            92.0,
+            8.0
+          ],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": null,
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [
+            "status",
+            "guest_party"
+          ],
+          "template": "",
+          "pattern": "",
+          "via": [],
+          "cases": [
+            {
+              "when": {
+                "status": "declined"
+              },
+              "weights": [
+                1.0,
+                0.0
+              ]
+            },
+            {
+              "when": {
+                "guest_party": "couple"
+              },
+              "weights": [
+                55.0,
+                45.0
+              ]
+            }
+          ],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        }
+      },
+      "context": {
+        "guest_party": {
+          "kind": "lookup",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": "party_type",
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [
+            "guest_id"
+          ],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        },
+        "guest_loyalty": {
+          "kind": "lookup",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": "loyalty",
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [
+            "guest_id"
+          ],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        },
+        "hotel_tier": {
+          "kind": "lookup",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": "tier",
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [
+            "hotel_id"
+          ],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        }
+      },
+      "generation_groups": [],
+      "diversity": []
+    },
+    {
+      "table": "guests",
+      "target_count": 600,
+      "generators": {
+        "id": {
+          "kind": "sequence",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": null,
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        },
+        "name": {
+          "kind": "derived",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": null,
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "format",
+          "inputs": [
+            "first",
+            "last"
+          ],
+          "template": "{first} {last}",
+          "pattern": "",
+          "via": [],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        },
+        "party_type": {
+          "kind": "choice",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [
+            "solo",
+            "couple",
+            "family",
+            "business"
+          ],
+          "weights": [
+            30.0,
+            25.0,
+            25.0,
+            20.0
+          ],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": null,
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        },
+        "loyalty": {
+          "kind": "choice",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [
+            "none",
+            "silver",
+            "gold"
+          ],
+          "weights": [
+            50.0,
+            30.0,
+            20.0
+          ],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": null,
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        }
+      },
+      "context": {
+        "first": {
+          "kind": "choice",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [
+            "Maya",
+            "Luis",
+            "Priya",
+            "Sam",
+            "Ava",
+            "Noah",
+            "Grace",
+            "Omar",
+            "Elena",
+            "Jamal",
+            "Hana",
+            "Ben",
+            "Iris",
+            "Tomas",
+            "Nadia",
+            "Kofi",
+            "Ruth",
+            "Diego",
+            "Mei",
+            "Felix"
+          ],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": null,
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        },
+        "last": {
+          "kind": "choice",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [
+            "Chen",
+            "Ortega",
+            "Nair",
+            "Walker",
+            "Brooks",
+            "Kim",
+            "Lee",
+            "Haddad",
+            "Rossi",
+            "Price",
+            "Sato",
+            "Foster",
+            "Novak",
+            "Mensah",
+            "Silva",
+            "Byrne",
+            "Okafor",
+            "Larsen",
+            "Iyer",
+            "Park"
+          ],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": null,
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        }
+      },
+      "generation_groups": [],
+      "diversity": []
+    },
+    {
+      "table": "hotels",
+      "target_count": 6,
+      "generators": {
+        "id": {
+          "kind": "sequence",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "expanded-id-",
+          "target_table": null,
+          "target_field": null,
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        },
+        "name": {
+          "kind": "sequence",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "expanded-name-",
+          "target_table": null,
+          "target_field": null,
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        },
+        "city": {
+          "kind": "sample",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": null,
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        },
+        "tier": {
+          "kind": "sample",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": null,
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        }
+      },
+      "context": {},
+      "generation_groups": [],
+      "diversity": []
+    }
+  ],
+  "rules": [
+    {
+      "id": "fk-bookings-0",
+      "template": "relationship",
+      "table": "bookings",
+      "field": "hotel_id",
+      "other": null,
+      "operator": "<",
+      "min": null,
+      "max": null,
+      "values": [],
+      "target_table": "hotels",
+      "target_field": "id",
+      "group_field": null,
+      "amount_field": null,
+      "capacity_field": null,
+      "status_field": null,
+      "statuses": [],
+      "guidance": "",
+      "source": "schema",
+      "evidence": "SQLite foreign key",
+      "confirmed": true
+    },
+    {
+      "id": "fk-bookings-1",
+      "template": "relationship",
+      "table": "bookings",
+      "field": "guest_id",
+      "other": null,
+      "operator": "<",
+      "min": null,
+      "max": null,
+      "values": [],
+      "target_table": "guests",
+      "target_field": "id",
+      "group_field": null,
+      "amount_field": null,
+      "capacity_field": null,
+      "status_field": null,
+      "statuses": [],
+      "guidance": "",
+      "source": "schema",
+      "evidence": "SQLite foreign key",
+      "confirmed": true
+    }
+  ],
+  "eligible_references": [],
+  "owned_children": [],
+  "mess_rate": 0.0,
+  "mess_targets": [],
+  "coverage": [],
+  "hidden_rules": [
+    {
+      "id": "couples-get-upgrades",
+      "statement": "Front desks upgrade confirmed stays booked by couples far more often (45 percent) than other confirmed stays (8 percent). No policy states this.",
+      "table": "bookings",
+      "among": [
+        {
+          "via": [],
+          "field": "status",
+          "equals": "confirmed"
+        }
+      ],
+      "when": [
+        {
+          "via": [
+            "guest_id"
+          ],
+          "field": "party_type",
+          "equals": "couple"
+        }
+      ],
+      "effect": {
+        "field": "room_upgraded",
+        "equals": 1
+      },
+      "share_when": 0.45,
+      "share_otherwise": 0.08,
+      "tolerance": {
+        "z": 4.0,
+        "absolute": 0.0
+      },
+      "min_z": 4.0,
+      "min_support": 30,
+      "disclosure": [
+        [
+          "couple",
+          "upgrade"
+        ],
+        [
+          "couple",
+          "upgraded"
+        ],
+        [
+          "party",
+          "upgrade"
+        ],
+        [
+          "party",
+          "upgraded"
+        ]
+      ],
+      "rationale": "Hans's front-desk example: an undocumented practice an agent can find only by comparing upgrade rates across guest party types.",
+      "confirmed": true
+    },
+    {
+      "id": "signature-hotels-decline-non-members",
+      "statement": "Signature hotels decline every booking from a guest with no loyalty membership. Every other booking is confirmed. No policy states this.",
+      "table": "bookings",
+      "among": [],
+      "when": [
+        {
+          "via": [
+            "hotel_id"
+          ],
+          "field": "tier",
+          "equals": "signature"
+        },
+        {
+          "via": [
+            "guest_id"
+          ],
+          "field": "loyalty",
+          "equals": "none"
+        }
+      ],
+      "effect": {
+        "field": "status",
+        "equals": "declined"
+      },
+      "share_when": 1.0,
+      "share_otherwise": 0.0,
+      "tolerance": {
+        "z": 4.0,
+        "absolute": 0.0
+      },
+      "min_z": 4.0,
+      "min_support": 30,
+      "disclosure": [
+        [
+          "signature",
+          "decline"
+        ],
+        [
+          "signature",
+          "declined"
+        ],
+        [
+          "signature",
+          "loyalty"
+        ],
+        [
+          "signature",
+          "member"
+        ],
+        [
+          "signature",
+          "membership"
+        ]
+      ],
+      "rationale": "Hans's membership example: an unstated eligibility requirement. Declined bookings and the hotel tier and guest loyalty fields are the clues.",
+      "confirmed": true
+    }
+  ]
+}

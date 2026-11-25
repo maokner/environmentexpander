@@ -222,7 +222,7 @@ class RowSampler:
                         )
                     )
                     for f, g in entity.generators.items()
-                    if g.kind not in {"text", "model", "derived", "bound", "lookup"}
+                    if g.kind not in {"text", "model", "derived", "conditional", "bound", "lookup"}
                     and f not in self.grouped_fields
                 }
             )
@@ -230,7 +230,7 @@ class RowSampler:
                 {
                     name: generate_value(db, entity.table, None, g, 0, rng)
                     for name, g in entity.context.items()
-                    if g.kind not in {"derived", "lookup"}
+                    if g.kind not in {"derived", "conditional", "lookup"}
                 }
             )
         for index, group in enumerate(entity.generation_groups):
@@ -361,7 +361,7 @@ class RowSampler:
         if self.lookup_paths:
             staged = self.bundle.rows if self.bundle is not None else None
             lookup_fields(candidate, self.entity, self.lookup_paths, find_in(self.db, staged))
-        derive_fields(candidate, self.entity, self.writable)
+        derive_fields(candidate, self.entity, self.writable, self.rng)
 
     def insert(self, candidate, returning=False):
         validate_formats(candidate, self.entity)

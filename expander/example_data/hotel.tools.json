@@ -1,0 +1,8 @@
+{
+  "tools": [
+    {"name": "get_guest", "description": "Return one guest by ID with name, party type and loyalty level."},
+    {"name": "get_hotel", "description": "Return one hotel by ID with name, city and tier."},
+    {"name": "list_bookings", "description": "List bookings for a guest or a hotel, with status, nights and room_upgraded."},
+    {"name": "request_booking", "description": "Request a stay for a guest at a hotel. Returns the booking with its status."}
+  ]
+}

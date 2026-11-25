@@ -17,6 +17,8 @@ The tau² exporter works algorithmically because those tools already exist in Py
 Reviewed recipes can also gate a build on behavioral coverage, so seed behaviors such as alternate shipping addresses must survive expansion.
 The full tau² telecom document has a lossless SQLite mapping, and its expansion runs on the pinned native tools.
 See [the November 19 acceptance notes](docs/acceptance-2026-11-19.md) for the coverage, telecom and rule-discovery results.
+Recipes can plant reviewed hidden rules, such as an unwritten upgrade practice, and the build proves each one is planted, discoverable from the data and absent from agent-facing text.
+See [planted hidden rules](docs/recipes.md#planted-hidden-rules).
 
 ## Install
 

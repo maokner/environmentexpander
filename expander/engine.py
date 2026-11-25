@@ -16,6 +16,7 @@ from .database import backup, connect, inspect, public_row
 from .database import quote as q
 from .diversity import distribution
 from .diversity_policy import DiversityPolicy
+from .hidden_rules import audit_hidden_rules, clause_table
 from .relational import Ownership, ReferencePool
 from .row_generation import RowSampler
 from .rules import audit, validate_references
@@ -146,8 +147,10 @@ def audit_expansion(source, recipe, database):
         result["joined"] = JoinedAudit(db, seed_db, recipe).report()
         result["tables"] = table_checks(db, seed_db, recipe)
         result["coverage"] = sqlite_coverage(db, seed_db, recipe)
+        result["hidden_rules"] = audit_hidden_rules(db, seed_db, recipe.hidden_rules, source)
         result["hard_pass"] &= (
-            result["schema_preserved"]
+            result["hidden_rules"]["passed"]
+            and result["schema_preserved"]
             and not result["unconfirmed"]
             and result["joined"]["hard_pass"]
             and all(check["passed"] for check in result["tables"])
@@ -174,6 +177,8 @@ def build(source, recipe, output_root, allow_model=True, cache_dir=None, progres
             "model_cli.py",
             "gateway.py",
             "generation_cache.py",
+            "coverage.py",
+            "hidden_rules.py",
         )
     }
     schema = inspect(Path(source) / "seed.sqlite")
@@ -181,6 +186,14 @@ def build(source, recipe, output_root, allow_model=True, cache_dir=None, progres
     if {e.table for e in recipe.entities} != {t["name"] for t in schema["tables"]}:
         raise ValueError("Recipe must include every imported table")
     rules, skipped = active_rules(recipe)
+    with connect(Path(source) / "seed.sqlite", True) as seed_db:
+        measured = {
+            f"{clause_table(seed_db, rule, clause)}.{clause.field}"
+            for rule in recipe.hidden_rules
+            for clause in rule.among + rule.when
+        }
+    if measured.intersection(recipe.mess_targets):
+        raise ValueError("Mess targets cannot include fields that a hidden rule measures")
     for relationship in recipe.owned_children + recipe.eligible_references:
         if not relationship.confirmed:
             raise ValueError(
@@ -332,6 +345,14 @@ def build(source, recipe, output_root, allow_model=True, cache_dir=None, progres
                     if not result["passed"]
                 ]
                 raise ValueError("Reviewed coverage failed: " + " | ".join(details))
+            hidden = audit_hidden_rules(db, seed_db, recipe.hidden_rules, source)
+            if not hidden["passed"]:
+                details = [
+                    f"{result['id']}: {'; '.join(result['failures'][:3]) or 'not confirmed'}"
+                    for result in hidden["rules"]
+                    if not result["passed"]
+                ]
+                raise ValueError("Reviewed hidden rules failed: " + " | ".join(details))
             reviews = []
             for rule in rules:
                 if rule.template == "plausibility":
@@ -385,6 +406,16 @@ def build(source, recipe, output_root, allow_model=True, cache_dir=None, progres
                 (out / name).write_bytes((Path(source) / name).read_bytes())
         dump(out / "recipe.json", recipe.model_dump())
         dump(out / "mess_manifest.json", mess)
+        if recipe.hidden_rules:
+            # Private ground truth for task authors and checkers, never for the agent.
+            dump(
+                out / "hidden_rules.json",
+                {
+                    "version": 1,
+                    "rules": [rule.model_dump() for rule in recipe.hidden_rules],
+                    "audit": hidden,
+                },
+            )
         report = {
             "status": "complete",
             "generator_version": 5,
@@ -393,6 +424,11 @@ def build(source, recipe, output_root, allow_model=True, cache_dir=None, progres
             "bundles": bundle_stats,
             "joined_audit": final_joined,
             "coverage": coverage,
+            "hidden_rules": hidden,
+            "agent_files": ["clean.sqlite", "messy.sqlite", "docs.md", "tools.json"],
+            "private_files": ["hidden_rules.json", "recipe.json", "report.json", "manifest.json"]
+            if recipe.hidden_rules
+            else [],
             "resolved_target_counts": resolved,
             "clean_audit": final,
             "messy_audit": messy_audit,

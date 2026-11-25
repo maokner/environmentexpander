@@ -203,6 +203,10 @@ INPUT:\n""" + json.dumps(
         while relationship.id in used_ids:
             relationship.id = "suggested-" + relationship.id
         used_ids.add(relationship.id)
+    for behavior in recipe.coverage:
+        behavior.confirmed = False
+    # Hidden rules are deliberate planting decisions made by a reviewer, never recommended.
+    recipe.hidden_rules = []
     recipe.unresolved_policy = "block"
     validate_references(recipe, schema)
     return Recipe.model_validate(recipe.model_dump())

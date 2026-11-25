@@ -47,6 +47,7 @@ For overlapping keys, the starter gives wider keys priority and SQLite still che
 | `reference` | `target_table`, `target_field` | Sample a nonnull value from a referenced table. |
 | `date` | `start`, `days` | ISO date sampled from the inclusive range starting at `start`. |
 | `text` | `guidance`, `unique` | Generate text through the selected model in batches of at most `batch_size`; optionally reject blank or repeated values. |
+| `conditional` | `values`, `weights`, `inputs`, `cases` | Weighted choice whose weights depend on other values in the same row; see [hidden rules](#planted-hidden-rules). |
 
 The starter recipe does not infer numeric bounds or enums from a few observations.
 Sampling reads only the original seed, so early generated values cannot become disproportionately common through repeated resampling.
@@ -212,6 +213,67 @@ The policy says what is expected.
 The build fails with `Reviewed coverage failed` and writes no package when a behavior fails.
 `audit` reports the same expected and observed counts per category under `coverage`.
 Coverage features never contain code or SQL.
+
+## Planted hidden rules
+
+A hidden rule is a reviewed regularity that generation writes into the data and that no agent-facing text states.
+It lets a task require the agent to discover an unwritten practice from the records it can read.
+For example, front desks upgrade couples more often, or signature hotels decline guests without a loyalty membership.
+Run `expander example hotel-hidden-rules <dir>` for a complete recipe with both rules.
+
+### Planting with conditional generators
+
+A `conditional` generator is a weighted choice whose weights depend on other values in the same row.
+`inputs` names one to five writable, context or lookup fields of the row.
+Each entry in `cases` has a `when` map from inputs to values and its own `weights`.
+The first case whose values all match is used; otherwise the default `weights` apply.
+Weights are nonnegative with a positive total, so a zero weight makes a value impossible in that case.
+Conditional values are computed after lookups, in dependency order with derived fields, and can feed other conditional or derived fields.
+
+```json
+"room_upgraded": {
+  "kind": "conditional", "values": [0, 1], "weights": [92, 8],
+  "inputs": ["status", "guest_party"],
+  "cases": [
+    {"when": {"status": "declined"}, "weights": [1, 0]},
+    {"when": {"guest_party": "couple"}, "weights": [55, 45]}
+  ]
+}
+```
+
+Here `guest_party` is a context lookup through `guest_id`, so the stored booking row shows no party type.
+
+### Declaring the rule
+
+Each entry in the recipe's `hidden_rules` list states what was planted, independently of the generators.
+
+- `table` is the measured table, and `effect` names a field and the value whose rate the rule changes.
+- `when` lists clauses that define the condition; every clause must hold.
+- `among` optionally limits the measured population, for example to confirmed bookings.
+- A clause has a `field`, an `equals` value and optional `via` foreign-key hops, as lookups use.
+- `share_when` and `share_otherwise` are the planted effect rates in and outside the condition.
+- `disclosure` lists phrases whose words, together in one sentence of agent-facing text, would reveal the rule.
+- `statement`, `rationale` and `confirmed` record the reviewed intent.
+
+Recommendations never propose hidden rules, and they leave proposed coverage behaviors unconfirmed.
+Mess targets cannot include a field that a hidden rule measures.
+
+### Acceptance
+
+The build measures every hidden rule from the stored SQLite rows and fails with `Reviewed hidden rules failed` unless all three checks pass.
+
+- Planted: generated rows match both planted shares within the coverage tolerance, `max(absolute * n, z * sqrt(n * p * (1 - p)))`.
+  A share of 0 or 1 allows no deviation.
+- Discoverable: across seed and generated rows, the effect rate differs between the condition and its complement in the planted direction.
+  The two-proportion z score must reach `min_z`, 4 by default, with at least `min_support` rows, 30 by default, on each side.
+- Hidden: no sentence of `docs.md`, of the strings in `tools.json`, of the schema SQL, or of any stored text value contains every word of a disclosure phrase.
+  Words are compared in lowercase after removing one trailing plural `s`.
+
+An unconfirmed rule fails the build.
+`audit` reports the same measurements under `hidden_rules`, so an unplanted control build can be audited against the planted recipe.
+A build with hidden rules writes `hidden_rules.json`, the private ground truth for task authors and checkers.
+`report.json` lists the agent files and the private files.
+Never give an agent `hidden_rules.json`, `recipe.json`, `report.json` or `manifest.json`.
 
 ## Generation and audits
 
