@@ -182,3 +182,23 @@ def test_recommendations_cannot_plant_or_confirm_rules(hotel, tmp_path, monkeypa
     planned = recommend(inspect(source / "seed.sqlite"), log_dir=tmp_path)
     assert planned.hidden_rules == []
     assert [b.confirmed for b in planned.coverage] == [False]
+
+
+def test_demo_separates_agent_files_from_ground_truth(tmp_path):
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "scripts/demo_hidden_rules.py"
+    spec = importlib.util.spec_from_file_location("demo_hidden_rules", path)
+    demo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(demo)
+    summary = demo.run(tmp_path)
+    agent = sorted(p.name for p in (tmp_path / "handoff/agent").iterdir())
+    truth = sorted(p.name for p in (tmp_path / "handoff/ground_truth").iterdir())
+    assert agent == ["clean.sqlite", "docs.md", "tools.json"]
+    assert truth == ["hidden_rules.json", "instances.json"]
+    instances = json.loads((tmp_path / "handoff/ground_truth/instances.json").read_text())
+    declined = instances["signature-hotels-decline-non-members"]
+    assert len(declined) == 20 and all(item["effect_holds"] for item in declined)
+    curve = summary["detection_curves"]["couples-get-upgrades"]
+    assert curve[0]["detected_fraction"] < curve[-1]["detected_fraction"] == 1.0

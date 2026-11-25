@@ -20,7 +20,12 @@ See [the November 19 acceptance notes](docs/acceptance-2026-11-19.md).
 
 On November 20 the public homepage became a short progress summary since the November 16 meeting, and the previous long page moved to `/details.html`.
 
-The next step is to make rule recommendation produce valid recipes without review, starting with the capacity template and fee sets that the model most often got wrong.
+Recipes can now plant reviewed hidden rules with `conditional` generators.
+The build proves each rule is planted at its declared rates, statistically discoverable from readable rows, and absent from agent-facing text, and it writes a private ground-truth manifest.
+See [the November 25 hidden rules notes](docs/hidden-rules-2026-11-25.md).
+
+The next step is to hand the hotel ground truth to Xuzhong's task pipeline and plant hidden rules in the tau² retail release.
+After that, make rule recommendation produce valid recipes without review, starting with the capacity template and fee sets that the model most often got wrong.
 Then use the expanded snapshots with the task-generation pipeline and measure task coverage and solvability.
 Review domain constraints and keep training and evaluation cohorts separate before using generated trajectories for training.
 

@@ -162,6 +162,21 @@ def split_rows(db, seed_db, rule):
     return seed_rows, generated
 
 
+def instances(db, seed_db, rule, limit=20):
+    """Generated rows where the condition holds, for task authors to build tasks from."""
+    columns = [row[1] for row in db.execute(f"PRAGMA table_xinfo({q(rule.table)})")]
+    remaining = Counter(base for base, *_ in measured_rows(seed_db, rule))
+    found = []
+    for base, included, holds, effect in measured_rows(db, rule):
+        if remaining[base]:
+            remaining[base] -= 1
+        elif included and holds:
+            found.append({"row": dict(zip(columns, base, strict=True)), "effect_holds": effect})
+            if len(found) == limit:
+                break
+    return found
+
+
 def share_check(rows, holds, share, tolerance):
     group = [effect for h, effect in rows if h == holds]
     n, k = len(group), sum(group)

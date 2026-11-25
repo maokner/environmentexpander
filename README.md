@@ -18,7 +18,7 @@ Reviewed recipes can also gate a build on behavioral coverage, so seed behaviors
 The full tau² telecom document has a lossless SQLite mapping, and its expansion runs on the pinned native tools.
 See [the November 19 acceptance notes](docs/acceptance-2026-11-19.md) for the coverage, telecom and rule-discovery results.
 Recipes can plant reviewed hidden rules, such as an unwritten upgrade practice, and the build proves each one is planted, discoverable from the data and absent from agent-facing text.
-See [planted hidden rules](docs/recipes.md#planted-hidden-rules).
+See [planted hidden rules](docs/recipes.md#planted-hidden-rules) and [the November 25 hotel demo](docs/hidden-rules-2026-11-25.md), which runs with `.venv/bin/python scripts/demo_hidden_rules.py`.
 
 ## Install
 
