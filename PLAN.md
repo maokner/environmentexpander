@@ -23,6 +23,7 @@ On November 20 the public homepage became a short progress summary since the Nov
 Recipes can now plant reviewed hidden rules with `conditional` generators.
 The build proves each rule is planted at its declared rates, statistically discoverable from readable rows, and absent from agent-facing text, and it writes a private ground-truth manifest.
 See [the November 25 hidden rules notes](docs/hidden-rules-2026-11-25.md).
+On November 25 the public homepage gained the hidden rules results, and a read-only explorer at `/explorer/` now pages through six generated datasets with row links, live checks and the live hidden-rule audit.
 
 The next step is to hand the hotel ground truth to Xuzhong's task pipeline and plant hidden rules in the tau² retail release.
 After that, make rule recommendation produce valid recipes without review, starting with the capacity template and fee sets that the model most often got wrong.
