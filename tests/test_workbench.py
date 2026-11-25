@@ -11,7 +11,8 @@ from pydantic import ValidationError
 from expander import demo, model_cli
 from expander.database import connect, inspect
 from expander.engine import build
-from expander.recipe import recommend
+from expander.recipe import recommend, starter
+from expander.record_generation import parent_context
 from expander.rules import violations
 from expander.server import create_app
 from expander.spec import Recipe, Rule
@@ -29,6 +30,88 @@ def source(tmp_path):
 
 def configured(source):
     return demo.recipe(inspect(source / "seed.sqlite"))
+
+
+def test_starter_samples_composite_parent_keys_together_for_an_empty_child(tmp_path):
+    with sqlite3.connect(tmp_path / "seed.sqlite") as db:
+        db.executescript("""
+            CREATE TABLE people(id TEXT PRIMARY KEY);
+            CREATE TABLE accounts(id TEXT, owner TEXT REFERENCES people(id),
+                description TEXT, PRIMARY KEY(id, owner));
+            CREATE TABLE payments(id INTEGER PRIMARY KEY, account TEXT NOT NULL,
+                owner TEXT NOT NULL REFERENCES people(id),
+                FOREIGN KEY(account, owner) REFERENCES accounts);
+            INSERT INTO people VALUES ('a'), ('b');
+            INSERT INTO accounts VALUES ('first', 'a', 'A'), ('second', 'b', 'B'),
+                ('first', 'b', 'C');
+        """)
+    schema = inspect(tmp_path / "seed.sqlite")
+    recipe = starter(schema)
+    payments_table = next(table for table in schema["tables"] if table["name"] == "payments")
+    payments = next(entity for entity in recipe.entities if entity.table == "payments")
+    payments.target_count = 60
+    out = tmp_path / "out"
+    result = build(tmp_path, recipe, out, False)
+    with connect(out / result["id"] / "clean.sqlite", True) as db:
+        assert [
+            tuple(row)
+            for row in db.execute("SELECT account, owner, count(*) FROM payments GROUP BY 1, 2")
+        ] == [("first", "a", 20), ("first", "b", 20), ("second", "b", 20)]
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        context = parent_context(db, payments_table, payments, [{"account": "first", "owner": "b"}])
+        assert [row["description"] for row in context["owner"]["records"]] == ["C"]
+
+
+def test_unchanged_cyclic_tables_with_binary_data_allow_unrelated_expansion(tmp_path):
+    seed = tmp_path / "seed.sqlite"
+    with sqlite3.connect(seed) as db:
+        db.executescript("""
+            PRAGMA foreign_keys=ON;
+            CREATE TABLE first(id INTEGER PRIMARY KEY,
+                peer INTEGER REFERENCES second(id) DEFERRABLE INITIALLY DEFERRED,
+                payload BLOB NOT NULL);
+            CREATE TABLE second(id INTEGER PRIMARY KEY, peer INTEGER REFERENCES first(id));
+            CREATE TABLE records(id INTEGER PRIMARY KEY, label TEXT NOT NULL);
+            BEGIN;
+            INSERT INTO first VALUES (1, 1, x'12FF');
+            INSERT INTO second VALUES (1, 1);
+            INSERT INTO records VALUES (1, 'seed');
+            COMMIT;
+        """)
+    schema = inspect(seed)
+    original = next(table for table in schema["tables"] if table["name"] == "first")
+    assert original["samples"][0]["payload"] is None
+    assert next(col for col in original["columns"] if col["name"] == "payload")["opaque"]
+    recipe = starter(schema)
+    records = next(entity for entity in recipe.entities if entity.table == "records")
+    records.target_count = 3
+    result = build(tmp_path, recipe, tmp_path / "out", False)
+    with connect(tmp_path / "out" / result["id"] / "clean.sqlite", True) as db:
+        assert db.execute("SELECT payload FROM first").fetchone()[0] == b"\x12\xff"
+        assert db.execute("SELECT count(*) FROM records").fetchone()[0] == 3
+    first = next(entity for entity in recipe.entities if entity.table == "first")
+    first.target_count = 2
+    with pytest.raises(ValueError, match="opaque BLOB"):
+        build(tmp_path, recipe, tmp_path / "out", False)
+
+
+def test_generation_limit_applies_to_additions_not_existing_rows(tmp_path):
+    seed = tmp_path / "seed.sqlite"
+    with sqlite3.connect(seed) as db:
+        db.executescript("""
+            CREATE TABLE entries(id INTEGER PRIMARY KEY);
+            WITH RECURSIVE serial(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM serial WHERE n<100001)
+            INSERT INTO entries SELECT n FROM serial;
+        """)
+    recipe = starter(inspect(seed))
+    entity = recipe.entities[0]
+    assert entity.target_count == 100001
+    entity.target_count += 1
+    result = build(tmp_path, recipe, tmp_path / "out", False)
+    assert result["report"]["tables"][0]["after"] == 100002
+    entity.target_count += 100000
+    with pytest.raises(ValueError, match="At most 100,000 rows"):
+        build(tmp_path, recipe, tmp_path / "out", False)
 
 
 def test_expansion_preserves_seed_and_is_replayable(source, tmp_path):

@@ -112,7 +112,13 @@ def publish(source, destination, checkout):
     if merge(original, additions) != expanded:
         raise ValueError("Expanded state is not the declared additive expansion")
     checked = model.model_validate(expanded)
-    result = audit(original, additions, domain)
+    result = audit(
+        original,
+        additions,
+        domain,
+        unique_baskets=report.get("unique_baskets", True),
+        policy=report.get("audit_policy", "pilot"),
+    )
     quality = customer_quality(original, additions)
     if not result["passed"] or not quality["passed"]:
         raise ValueError("Snapshot failed independent structural/customer validation")

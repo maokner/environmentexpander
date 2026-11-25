@@ -1,0 +1,140 @@
+{
+  "version": 1,
+  "name": "tau2 retail release with behavioral coverage",
+  "domain": "retail",
+  "source": {
+    "repository": "https://github.com/sierra-research/tau2-bench",
+    "revision": "c06b07dd7c4d4ec61ba6ff9bcdf0b15dd7ef36d4",
+    "path": "data/tau2/domains/retail/db.json"
+  },
+  "generation": {
+    "customers": 7500,
+    "seeds": [20261118, 20261119, 20261120, 20261121, 20261122],
+    "reference": "pinned seed only; generated records never become templates",
+    "payment_sources": null,
+    "unique_baskets": false,
+    "split_shipment_rate": 0.2,
+    "name_vocabulary": "seed first names; seed surnames and hyphenated pairs of distinct seed surnames",
+    "audit_policy": "seed"
+  },
+  "coverage": [
+    {
+      "id": "alternate-shipping-address",
+      "description": "Orders shipped to an address other than the customer profile, by how the address differs",
+      "feature": "order.address_shape",
+      "policy": "seed_frequency",
+      "evidence": "200 of 1,000 seed orders ship elsewhere: 172 to another state, 18 to another city in the same state, 10 to another street and ZIP in the same city",
+      "confirmed": true
+    },
+    {
+      "id": "alternate-address-customers",
+      "description": "Customers with zero, one, or at least two alternate-address orders",
+      "feature": "user.alternate_shipping_orders",
+      "policy": "seed_frequency",
+      "evidence": "337 seed customers never ship elsewhere, 132 do once, 31 do two or more times",
+      "confirmed": true
+    },
+    {
+      "id": "payment-source-by-status",
+      "description": "Payment method type for each order status",
+      "feature": "order.status_payment_source",
+      "policy": "seed_frequency",
+      "evidence": "Gift cards pay for 337 of 1,000 seed orders, across all four statuses",
+      "confirmed": true
+    },
+    {
+      "id": "transaction-history-by-status",
+      "description": "Sequence of payment and refund transactions for each order status",
+      "feature": "order.status_transaction_pattern",
+      "policy": "seed_frequency",
+      "evidence": "Every seed cancellation has a payment then a refund; no other seed order has a refund",
+      "confirmed": true
+    },
+    {
+      "id": "refund-returns-payment",
+      "description": "Refunds return the paid amount to each original payment method",
+      "feature": "order.refund_returns_payment",
+      "policy": "seed_frequency",
+      "evidence": "All 102 seed refunds return the full payment to the same method",
+      "confirmed": true
+    },
+    {
+      "id": "items-per-order-by-status",
+      "description": "Number of items per order for each status",
+      "feature": "order.status_item_count",
+      "policy": "seed_frequency",
+      "evidence": "Seed orders have one to five items in every status",
+      "confirmed": true
+    },
+    {
+      "id": "fulfillment-by-status",
+      "description": "Whether an order has a fulfillment record, for each status",
+      "feature": "order.status_has_fulfillment",
+      "policy": "seed_frequency",
+      "evidence": "Every processed, delivered and cancelled seed order has a fulfillment; no pending order does",
+      "confirmed": true
+    },
+    {
+      "id": "cancellation-reason",
+      "description": "Recorded reason on cancelled orders",
+      "feature": "order.cancel_reason",
+      "policy": "seed_frequency",
+      "evidence": "No seed cancellation records a reason; the native cancel tool adds one only when it runs",
+      "confirmed": true
+    },
+    {
+      "id": "orders-per-customer",
+      "description": "Orders per customer, including customers without orders",
+      "feature": "user.order_count",
+      "policy": "seed_frequency",
+      "evidence": "Seed customers have zero to nine orders; 62 have none",
+      "confirmed": true
+    },
+    {
+      "id": "customer-payment-mix",
+      "description": "Stored payment method types per customer",
+      "feature": "user.payment_sources",
+      "policy": "seed_frequency",
+      "evidence": "Eleven distinct payment-method combinations in the seed, from a single gift card to four methods",
+      "confirmed": true
+    },
+    {
+      "id": "rare-shipping-cases",
+      "description": "Rare but valid alternate-address cases survive the expansion",
+      "feature": "order.status_address_shape",
+      "policy": "minimum",
+      "evidence": "The seed has 2 processed orders to another city in the same state, 3 delivered orders to another street in the same city and 22 cancelled orders to another state",
+      "confirmed": true,
+      "minimums": [
+        {"category": ["processed", "same_state_other_city"], "count": 15},
+        {"category": ["delivered", "same_city_other_street"], "count": 15},
+        {"category": ["cancelled", "other_state"], "count": 15}
+      ]
+    },
+    {
+      "id": "rare-customer-histories",
+      "description": "Rare long order histories and four-method wallets survive the expansion",
+      "feature": "user.order_count",
+      "policy": "minimum",
+      "evidence": "One seed customer has seven orders and one has nine",
+      "confirmed": true,
+      "minimums": [
+        {"category": 7, "count": 15},
+        {"category": 9, "count": 15}
+      ]
+    },
+    {
+      "id": "split-shipments",
+      "description": "Processed or delivered orders with three or more items shipped in two parts",
+      "feature": "order.split_shipment",
+      "policy": "departure",
+      "evidence": "No seed order has more than one fulfillment",
+      "rationale": "The native order model holds a list of fulfillments and the tracking tools read every entry. Split shipments give tracking tasks a valid multi-package case that the seed lacks. The rate is a reviewed choice, not a seed estimate.",
+      "confirmed": true,
+      "shares": [
+        {"category": "split", "share": 0.2},
+        {"category": "single", "share": 0.8}
+      ]
+    }
+  ]
+}

@@ -160,3 +160,18 @@ def test_invalid_thinking_setting_fails_before_request(configured, monkeypatch):
     monkeypatch.setenv("EXPANDER_GATEWAY_THINKING", "invalid")
     with pytest.raises(ValueError, match="must be enabled or disabled"):
         gateway.generate("test", model_cli.TextBatch, 7)
+
+
+def test_gateway_logs_schema_invalid_output_and_usage_without_accepting(
+    configured, monkeypatch, tmp_path
+):
+    stub(monkeypatch, response(content='{"values": [1]}'))
+    with pytest.raises(ValueError, match="values"):
+        model_cli.call("Generate text", model_cli.TextBatch, tmp_path, 7, "gateway")
+    assert not (tmp_path / "calls.jsonl").exists()
+    logged = (tmp_path / "rejected-calls.jsonl").read_text()
+    assert "test-secret" not in logged
+    entry = json.loads(logged)
+    assert entry["rejected_output"] == {"values": [1]}
+    assert entry["usage"]["completion_tokens"] == 5
+    assert entry["validation_errors"][0]["loc"] == ["values", 0]

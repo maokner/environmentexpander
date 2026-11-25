@@ -7,6 +7,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from pydantic import ValidationError
+
 
 class NoRedirects(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -136,7 +138,18 @@ def generate(prompt, output_model, timeout, *, max_tokens_override=None, tempera
         if choice.get("finish_reason") != "stop":
             raise ValueError("Gateway generation did not finish normally; no result was accepted")
         payload = json.loads(choice["message"]["content"])
-        result = output_model.model_validate(payload)
+        metadata = {
+            "modelUsage": {envelope.get("model") or model: {"modelCalls": 1}},
+            "usage": envelope.get("usage"),
+            "generation_settings": {
+                "model": model,
+                "base_url": base_url,
+                "max_tokens": max_tokens,
+                "stream": streaming,
+                "thinking": thinking or "provider_default",
+                "temperature": temperature if temperature is not None else "provider_default",
+            },
+        }
     except (
         AttributeError,
         KeyError,
@@ -146,15 +159,10 @@ def generate(prompt, output_model, timeout, *, max_tokens_override=None, tempera
         json.JSONDecodeError,
     ):
         raise ValueError("Gateway did not return valid structured output") from None
-    return result, {
-        "modelUsage": {envelope.get("model") or model: {"modelCalls": 1}},
-        "usage": envelope.get("usage"),
-        "generation_settings": {
-            "model": model,
-            "base_url": base_url,
-            "max_tokens": max_tokens,
-            "stream": streaming,
-            "thinking": thinking or "provider_default",
-            "temperature": temperature if temperature is not None else "provider_default",
-        },
-    }
+    try:
+        result = output_model.model_validate(payload)
+    except ValidationError as exc:
+        # Keep the rejected output and its usage so callers can log what the model proposed.
+        exc.model_output, exc.model_envelope = payload, metadata
+        raise
+    return result, metadata

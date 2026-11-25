@@ -75,7 +75,19 @@ def merge(original, additions):
     return expanded
 
 
-def audit(original, additions, domain):
+AUDIT_POLICIES = ("pilot", "seed")
+
+
+def audit(original, additions, domain, *, unique_baskets=True, policy="pilot"):
+    """Audit generated records.
+
+    ``pilot`` keeps the restrictions used for model-written pilot records: profile shipping
+    address, no stored-value payments, and tool-style cancellations. ``seed`` accepts every
+    behavior the pinned retail seed itself exhibits: alternate shipping addresses, gift
+    cards, and cancellations that retain their fulfillment record without a reason.
+    """
+    if policy not in AUDIT_POLICIES:
+        raise ValueError(f"Unknown audit policy: {policy}")
     data = merge(original, additions)
     errors = []
 
@@ -129,7 +141,9 @@ def audit(original, additions, domain):
             continue
         check(key in user[linked_table], f"Missing backreference: {key}")
         if domain == "retail":
-            audit_order(row, user, data, original, check)
+            audit_order(
+                row, user, data, original, check, unique_baskets=unique_baskets, policy=policy
+            )
         else:
             audit_reservation(row, user, data, additions, check)
     if domain == "retail":
@@ -138,7 +152,7 @@ def audit(original, additions, domain):
         for row in additions["orders"].values():
             signature = tuple(sorted(i["item_id"] for i in row["items"]))
             check(
-                signature not in baskets,
+                not unique_baskets or signature not in baskets,
                 f"Repeated generated basket: {row['order_id']}; item IDs {signature}. Choose a different item-ID combination.",
             )
             baskets.add(signature)
@@ -180,9 +194,18 @@ def audit(original, additions, domain):
     return {"passed": not errors, "errors": errors, "original_records_unchanged": True}
 
 
-def audit_order(order, user, data, original, check):
+def audit_order(order, user, data, original, check, *, unique_baskets=True, policy="pilot"):
     key = order["order_id"]
-    check(order["address"] == user["address"], f"Order address mismatch: {key}")
+    if policy == "pilot":
+        check(order["address"] == user["address"], f"Order address mismatch: {key}")
+    else:
+        address = order["address"]
+        check(
+            set(address) == set(user["address"])
+            and all(str(address.get(k, "")).strip() for k in ("address1", "city", "state", "zip"))
+            and address.get("country") == user["address"].get("country"),
+            f"Malformed shipping address: {key}",
+        )
     check(bool(order["items"]), f"Empty basket: {key}")
     item_ids = [item["item_id"] for item in order["items"]]
     check(len(item_ids) == len(set(item_ids)), f"Duplicate basket item: {key}")
@@ -212,10 +235,11 @@ def audit_order(order, user, data, original, check):
             target = refunds_by_method
         pid = payment["payment_method_id"]
         target[pid] = target.get(pid, 0) + money(payment["amount"])
-    check(
-        all(p["source"] in {"credit_card", "paypal"} for p in user["payment_methods"].values()),
-        f"Pilot disallows retail stored-value payments: {key}",
-    )
+    if policy == "pilot":
+        check(
+            all(p["source"] in {"credit_card", "paypal"} for p in user["payment_methods"].values()),
+            f"Pilot disallows retail stored-value payments: {key}",
+        )
     check(paid == total, f"Basket/payment total mismatch: {key}")
     check(refunded == (total if order["status"] == "cancelled" else 0), f"Refund mismatch: {key}")
     shipped = [iid for f in order["fulfillments"] for iid in f["item_ids"]]
@@ -223,6 +247,8 @@ def audit_order(order, user, data, original, check):
     check(all(f["tracking_id"] for f in order["fulfillments"]), f"Shipment without tracking: {key}")
     if order["status"] in {"delivered", "processed"}:
         check(set(shipped) == set(item_ids), f"Incomplete shipment: {key}")
+    elif order["status"] == "cancelled" and policy == "seed":
+        check(not shipped or sorted(shipped) == sorted(item_ids), f"Partial shipment: {key}")
     else:
         check(not shipped, f"Unexpected shipment: {key}")
     check(
@@ -231,7 +257,8 @@ def audit_order(order, user, data, original, check):
     )
     if order["status"] == "cancelled":
         check(
-            order.get("cancel_reason") in {"no longer needed", "ordered by mistake"},
+            order.get("cancel_reason") in {"no longer needed", "ordered by mistake"}
+            or (policy == "seed" and order.get("cancel_reason") is None),
             f"Missing cancellation reason: {key}",
         )
         check(
@@ -239,7 +266,8 @@ def audit_order(order, user, data, original, check):
         )
     signature = sorted((i["product_id"], i["item_id"]) for i in order["items"])
     check(
-        not any(
+        not unique_baskets
+        or not any(
             signature == sorted((i["product_id"], i["item_id"]) for i in o["items"])
             for o in original["orders"].values()
         ),

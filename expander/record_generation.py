@@ -10,9 +10,10 @@ from decimal import Decimal
 from pydantic import ConfigDict, Field, create_model
 
 from . import model_cli
+from .database import composite_references, public_row
 from .database import quote as q
 from .diversity import normalized
-from .spec import Model
+from .spec import TEMPLATE_FIELD, Model
 
 
 class StrictValues(Model):
@@ -61,24 +62,30 @@ def output_schema(table, fields, count):
     )
 
 
-def parent_context(db, entity, candidates):
+def parent_context(db, table, entity, candidates):
     context = {}
+    composite = list(composite_references(table, entity))
+    grouped = {field for fields, _, _, _ in composite for field in fields}
+    references = [(fields, parent, keys) for fields, parent, keys, _ in composite]
     for field, gen in entity.generators.items():
-        if gen.kind != "reference":
-            continue
+        if gen.kind == "reference" and field not in grouped:
+            references.append(((field,), gen.target_table, (gen.target_field,)))
+    for fields, table_name, keys in references:
         rows, seen = [], set()
+        predicate = " AND ".join(f"{q(key)}=?" for key in keys)
         for candidate in candidates:
-            value = candidate.get(field)
-            if value is None or normalized(value) in seen:
+            values = tuple(candidate.get(field) for field in fields)
+            if None in values or values in seen:
                 continue
-            seen.add(normalized(value))
+            seen.add(values)
             parent = db.execute(
-                f"SELECT * FROM {q(gen.target_table)} WHERE {q(gen.target_field)}=? LIMIT 1",
-                (value,),
+                f"SELECT * FROM {q(table_name)} WHERE {predicate} LIMIT 1", values
             ).fetchone()
             if parent is not None:
-                rows.append(dict(parent))
-        context[field] = {"table": gen.target_table, "key": gen.target_field, "records": rows}
+                rows.append(public_row(parent))
+        key = keys[0] if len(keys) == 1 else list(keys)
+        for field in fields:
+            context[field] = {"table": table_name, "key": key, "records": rows}
     return context
 
 
@@ -109,7 +116,7 @@ def generate_group(
         "most_common_accepted_values": history,
         "diversity_targets": [t.model_dump() for t in entity.diversity],
         "rules": [r.model_dump() for r in recipe.rules if r.table == entity.table and r.confirmed],
-        "parents": parent_context(db, entity, candidates),
+        "parents": parent_context(db, table, entity, candidates),
         "candidates": [
             {
                 "index": index,
@@ -174,8 +181,97 @@ def generate_group(
             feedback = "\nCorrect the preceding response schema/index error: " + str(exc)[:3000]
 
 
+FILTERS = {
+    None: str,
+    "": str,
+    "lower": str.lower,
+    "upper": str.upper,
+    "slug": lambda text: re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-"),
+}
+
+
+def render(template, values, label):
+    def replace(match):
+        value = values[match.group(1)]
+        if value is None or isinstance(value, bool):
+            raise ValueError(f"Format input {match.group(1)} is empty: {label}")
+        return FILTERS[match.group(2)](str(value))
+
+    return TEMPLATE_FIELD.sub(replace, template)
+
+
+def foreign_key_path(db, table, via):
+    """Declared single-column foreign-key hops (column, target table, target column)."""
+    path = []
+    for column in via:
+        groups = {}
+        for row in db.execute(f"PRAGMA foreign_key_list({q(table)})"):
+            groups.setdefault(row[0], []).append(row)
+        hop = [g[0] for g in groups.values() if len(g) == 1 and g[0][3] == column and g[0][4]]
+        if len(hop) != 1:
+            raise ValueError(f"Lookup hop {table}.{column} is not one declared foreign key")
+        path.append((column, hop[0][2], hop[0][4]))
+        table = hop[0][2]
+    return path
+
+
+def follow(path, row, find, label):
+    """Read a value by following foreign keys; find(table, column, value) returns one row."""
+    for column, target, key in path:
+        value = row[column]
+        if value is None:
+            raise ValueError(f"Lookup {label} crosses an empty {column}")
+        row = find(target, key, value)
+        if row is None:
+            raise ValueError(f"Lookup {label} found no {target} row with {key} = {value!r}")
+    return row
+
+
+def find_in(db, staged=None):
+    def find(table, key, value):
+        rows = [row for row in (staged or {}).get(table, []) if row.get(key) == value]
+        rows += [
+            dict(r) for r in db.execute(f"SELECT * FROM {q(table)} WHERE {q(key)} = ?", (value,))
+        ]
+        return rows[0] if len(rows) == 1 else None
+
+    return find
+
+
+def lookup_fields(candidate, entity, paths, find):
+    for name, gen in (entity.generators | entity.context).items():
+        if gen.kind == "lookup":
+            row = follow(paths[name], candidate, find, f"{entity.table}.{name}")
+            candidate[name] = row[gen.target_field]
+
+
+def derived_value(gen, raw, column, label):
+    if gen.operation == "format":
+        return render(gen.template, raw, label)
+    values = [raw[field] for field in gen.inputs]
+    if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in values):
+        raise ValueError(f"Derived inputs must be numeric: {label}")
+    numbers = [Decimal(str(value)) for value in values]
+    if gen.operation == "sum":
+        value = sum(numbers, Decimal(0))
+    elif gen.operation == "difference":
+        value = numbers[0] - numbers[1]
+    else:
+        value = Decimal(1)
+        for item in numbers:
+            value *= item
+    if not value.is_finite():
+        raise ValueError(f"Nonfinite derived value: {label}")
+    if column is not None and "INT" in column["type"].upper():
+        if value != value.to_integral_value():
+            raise ValueError(f"Derived integer is fractional: {label}")
+        return int(value)
+    return float(value.quantize(Decimal(1).scaleb(-gen.precision)))
+
+
 def derive_fields(candidate, entity, writable):
-    pending = {name: gen for name, gen in entity.generators.items() if gen.kind == "derived"}
+    values = entity.generators | entity.context
+    pending = {name: gen for name, gen in values.items() if gen.kind == "derived"}
     while pending:
         ready = [
             name for name, gen in pending.items() if all(field in candidate for field in gen.inputs)
@@ -184,26 +280,100 @@ def derive_fields(candidate, entity, writable):
             raise ValueError(f"Cyclic derived field dependencies in {entity.table}")
         for name in ready:
             gen = pending.pop(name)
-            raw = [candidate[field] for field in gen.inputs]
-            if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in raw):
-                raise ValueError(f"Derived inputs must be numeric: {entity.table}.{name}")
-            values = [Decimal(str(value)) for value in raw]
-            if gen.operation == "sum":
-                value = sum(values, Decimal(0))
-            elif gen.operation == "difference":
-                value = values[0] - values[1]
+            candidate[name] = derived_value(
+                gen,
+                {field: candidate[field] for field in gen.inputs},
+                writable.get(name),
+                f"{entity.table}.{name}",
+            )
+
+
+def rederivable(entity):
+    """Lookup and derived fields recomputable from stored columns alone."""
+    values = entity.generators | entity.context
+    known = {}
+
+    def check(name):
+        if name not in known:
+            gen = values[name]
+            if gen.kind == "lookup":
+                known[name] = True
+            elif gen.kind == "derived":
+                known[name] = all(check(field) for field in gen.inputs)
             else:
-                value = Decimal(1)
-                for item in values:
-                    value *= item
-            if not value.is_finite():
-                raise ValueError(f"Nonfinite derived value: {entity.table}.{name}")
-            if "INT" in writable[name]["type"].upper():
-                if value != value.to_integral_value():
-                    raise ValueError(f"Derived integer is fractional: {entity.table}.{name}")
-                candidate[name] = int(value)
-            else:
-                candidate[name] = float(value.quantize(Decimal(1).scaleb(-gen.precision)))
+                known[name] = name in entity.generators
+        return known[name]
+
+    return {name: check(name) for name, gen in values.items() if gen.kind in {"lookup", "derived"}}
+
+
+def derivation_report(db, seed_db, recipe):
+    """Recompute lookups and derived values for every generated row from stored data."""
+    reports = []
+    for entity in recipe.entities:
+        status = rederivable(entity)
+        stored = [name for name, ok in status.items() if ok and name in entity.generators]
+        skipped = sorted(
+            name for name, ok in status.items() if not ok and name in entity.generators
+        )
+        if not stored and not skipped:
+            continue
+        values = entity.generators | entity.context
+        paths = {
+            name: foreign_key_path(db, entity.table, gen.via)
+            for name, gen in values.items()
+            if gen.kind == "lookup"
+        }
+        columns = {
+            row[1]: {"type": row[2]} for row in db.execute(f"PRAGMA table_info({q(entity.table)})")
+        }
+        seed_rows = Counter(tuple(r) for r in seed_db.execute(f"SELECT * FROM {q(entity.table)}"))
+        cursor = db.execute(f"SELECT * FROM {q(entity.table)}")
+        names = [c[0] for c in cursor.description]
+        find = find_in(db)
+        checked, mismatches = 0, []
+        for values_row in cursor:
+            if seed_rows[tuple(values_row)]:
+                seed_rows[tuple(values_row)] -= 1
+                continue
+            row = dict(zip(names, values_row, strict=True))
+            recomputed = {k: v for k, v in row.items() if k not in status}
+            try:
+                lookup_fields(recomputed, entity, paths, find)
+                pending = {
+                    n: values[n] for n, ok in status.items() if ok and values[n].kind == "derived"
+                }
+                while pending:
+                    ready = [
+                        n for n, g in pending.items() if all(f in recomputed for f in g.inputs)
+                    ]
+                    for name in ready:
+                        gen = pending.pop(name)
+                        recomputed[name] = derived_value(
+                            gen,
+                            {f: recomputed[f] for f in gen.inputs},
+                            columns.get(name),
+                            f"{entity.table}.{name}",
+                        )
+                bad = [name for name in stored if recomputed.get(name) != row[name]]
+            except ValueError as exc:
+                bad = [str(exc)]
+            checked += 1
+            if bad:
+                mismatches.append({"row": {k: row[k] for k in names[:3]}, "fields": bad})
+        reports.append(
+            {
+                "id": f"derived-{entity.table}",
+                "table": entity.table,
+                "fields": sorted(stored),
+                "not_rederivable": skipped,
+                "rows_checked": checked,
+                "mismatches": len(mismatches),
+                "mismatch_examples": mismatches[:20],
+                "passed": not mismatches,
+            }
+        )
+    return reports
 
 
 def validate_formats(candidate, entity):

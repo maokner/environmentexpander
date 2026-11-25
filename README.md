@@ -14,6 +14,10 @@ An arbitrary database does not contain enough information to invent its business
 For new domains, you must supply tool implementations and task-specific checks.
 The tau² exporter works algorithmically because those tools already exist in Python.
 
+Reviewed recipes can also gate a build on behavioral coverage, so seed behaviors such as alternate shipping addresses must survive expansion.
+The full tau² telecom document has a lossless SQLite mapping, and its expansion runs on the pinned native tools.
+See [the November 19 acceptance notes](docs/acceptance-2026-11-19.md) for the coverage, telecom and rule-discovery results.
+
 ## Install
 
 Python 3.11+ is supported for the application.
@@ -214,7 +218,9 @@ Tests requiring optional local benchmark artifacts skip when those artifacts are
 
 - `expander/`: generation, validation, snapshots, worker runtime, Python tool exporter, and local recipe editor.
 - `expander/example_data/`: reproducible seeds and recipes.
-- `scripts/`: complete retail generation and validation commands.
+- `scripts/`: retail, telecom and rule-discovery acceptance commands.
+- `recipes/`: reviewed release recipes with behavioral coverage.
+- `experiments/`: held-out experiment fixtures and keys.
 - `training/`: task runner, evaluator, reward configuration, statistics store, and learner batch interfaces.
 - `tests/`: automated checks.
 - `docs/`: usage and implementation guides.

@@ -1,8 +1,16 @@
 """Versioned recipes shared by the editor, model adapter, and CLI."""
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .coverage import SqliteBehavior
+
+MAX_ADDED_ROWS = 100_000
+# Placeholders in a derived text template: {name} or {name|filter}.
+TEMPLATE_FIELD = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)(?:\|(lower|upper|slug))?\}")
+CONTEXT_KINDS = {"choice", "integer", "number", "date", "pattern", "lookup", "derived"}
 
 
 class Model(BaseModel):
@@ -94,6 +102,9 @@ class Generator(Model):
         "date",
         "model",
         "derived",
+        "bound",
+        "pattern",
+        "lookup",
     ] = "sample"
     min: float = 0
     max: float = 100
@@ -107,8 +118,15 @@ class Generator(Model):
     value_format: Literal["none", "email", "date", "datetime", "json"] = "none"
     reference_scope: Literal["all", "generated"] = "all"
     precision: int = Field(default=2, ge=0, le=12)
-    operation: Literal["sum", "product", "difference"] = "sum"
+    operation: Literal["sum", "product", "difference", "format"] = "sum"
     inputs: list[str] = Field(default_factory=list)
+    # Derived text: placeholders name the inputs, with an optional lower, upper or slug filter.
+    template: str = Field(default="", max_length=500)
+    # Pattern values replace each "#" with a random digit, e.g. "555-8##-####".
+    pattern: str = Field(default="", max_length=100)
+    # Lookups follow declared single-column foreign keys from this row, hop by hop,
+    # and read target_field from the last row reached.
+    via: list[str] = Field(default_factory=list, max_length=5)
     guidance: str = ""
     start: str = "2026-01-01"
     days: int = Field(default=365, ge=0, le=36500)
@@ -133,6 +151,24 @@ class Generator(Model):
             not self.inputs or (self.operation == "difference" and len(self.inputs) != 2)
         ):
             raise ValueError("Derived generators require inputs; difference requires exactly two")
+        if self.kind == "derived" and self.operation == "format":
+            used = {name for name, _ in TEMPLATE_FIELD.findall(self.template)}
+            if not self.template or used != set(self.inputs):
+                raise ValueError("A format template must use exactly its inputs as placeholders")
+            if "{" in TEMPLATE_FIELD.sub("", self.template) or "}" in TEMPLATE_FIELD.sub(
+                "", self.template
+            ):
+                raise ValueError("Format templates allow only {field} or {field|filter}")
+        elif self.template:
+            raise ValueError("Only format-derived generators take a template")
+        if (self.kind == "pattern") != bool(self.pattern) or (
+            self.pattern and "#" not in self.pattern
+        ):
+            raise ValueError("Pattern generators need a pattern with at least one # digit")
+        if self.kind == "lookup" and not (self.via and self.target_field):
+            raise ValueError("Lookup generators need foreign-key hops and a target field")
+        if self.via and self.kind != "lookup":
+            raise ValueError("Only lookup generators follow foreign keys")
         if self.kind == "integer" and int(self.min) != self.min:
             raise ValueError("Integer bounds must be integers")
         if self.kind == "integer" and int(self.max) != self.max:
@@ -146,9 +182,17 @@ class GenerationGroup(Model):
     fields: list[str] = Field(min_length=1, max_length=100)
     guidance: str = ""
     axes: dict[str, list[str]] = Field(default_factory=dict)
+    # Sample only seed rows whose field (value) equals this candidate's bound field (key),
+    # for example the seed bill at the same list position.
+    match: dict[str, str] = Field(default_factory=dict)
+    # Also require the seed row's owner, identified by these owner-key fields, to have as
+    # many children as this candidate's parent will have (whole-history templates).
+    match_siblings: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def complete(self):
+        if self.match_siblings and (self.mode != "sample" or not self.match):
+            raise ValueError("Sibling matching extends a matched sample group")
         if len(set(self.fields)) != len(self.fields):
             raise ValueError("Generation group fields must be distinct")
         if any(not values or len(values) != len(set(values)) for values in self.axes.values()):
@@ -172,27 +216,32 @@ class DiversityTarget(Model):
 
 class Entity(Model):
     table: str
-    target_count: int = Field(ge=0, le=100000)
+    # None only for children whose count is one per referenced bundle row (count.each).
+    target_count: int | None = Field(ge=0)
     generators: dict[str, Generator]
+    # Values computed for each candidate and available to derived fields, never stored.
+    context: dict[str, Generator] = Field(default_factory=dict)
     generation_groups: list[GenerationGroup] = Field(default_factory=list)
     diversity: list[DiversityTarget] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def grouped_fields(self):
-        for field, gen in self.generators.items():
+        values = self.generators | self.context
+        if set(self.generators) & set(self.context):
+            raise ValueError("Context names must differ from writable fields")
+        for name, gen in self.context.items():
+            if not name.isidentifier() or gen.kind not in CONTEXT_KINDS:
+                raise ValueError(f"Context {name} must be an identifier with a computable kind")
+        for field, gen in values.items():
             if gen.kind == "derived" and any(
-                name not in self.generators or name == field for name in gen.inputs
+                name not in values or name == field for name in gen.inputs
             ):
                 raise ValueError(
                     "Derived inputs must reference other writable fields in the same row"
                 )
-        pending = {field for field, gen in self.generators.items() if gen.kind == "derived"}
+        pending = {field for field, gen in values.items() if gen.kind == "derived"}
         while pending:
-            ready = {
-                field
-                for field in pending
-                if not pending.intersection(self.generators[field].inputs)
-            }
+            ready = {field for field in pending if not pending.intersection(values[field].inputs)}
             if not ready:
                 raise ValueError("Cyclic derived field dependencies")
             pending -= ready
@@ -214,11 +263,85 @@ class Entity(Model):
                 raise ValueError("Generation group fields must use the group's generator mode")
             if group.mode == "sample" and group.axes:
                 raise ValueError("Scenario axes apply only to model generation groups")
+            if group.match and (group.mode != "sample" or set(group.match) & set(group.fields)):
+                raise ValueError("Group matches apply to sample groups and other bound fields")
         if any(
             field not in self.generators for target in self.diversity for field in target.fields
         ):
             raise ValueError("Diversity targets must use writable generator fields")
         return self
+
+
+class ReviewedRelationship(Model):
+    source: Literal["schema", "documented", "inferred", "manual"] = "manual"
+    evidence: str = Field(min_length=1)
+    confirmed: bool = False
+
+
+class EligibleReference(ReviewedRelationship):
+    id: str = Field(min_length=1)
+    table: str
+    target_table: str
+    fields: dict[str, str] = Field(min_length=1)
+    match: dict[str, str] = Field(default_factory=dict)
+    # "bundle" draws only rows generated earlier in the same owned bundle.
+    scope: Literal["all", "seed", "generated", "bundle"] = "all"
+    # Each target is referenced by at most one row of this table.
+    exclusive: bool = False
+
+
+class ChildCount(Model):
+    minimum: int = Field(ge=0, le=MAX_ADDED_ROWS)
+    maximum: int = Field(ge=0, le=MAX_ADDED_ROWS)
+    weights: dict[int, float] = Field(default_factory=dict)
+    evidence: str = Field(min_length=1)
+    # One child per row the named bundle-scope eligible reference can draw, each used once.
+    each: str | None = None
+
+    @model_validator(mode="after")
+    def bounds(self):
+        if self.minimum > self.maximum:
+            raise ValueError("Child count minimum exceeds maximum")
+        if self.each and self.weights:
+            raise ValueError("A per-reference child count cannot also be weighted")
+        if any(
+            not self.minimum <= count <= self.maximum or weight <= 0
+            for count, weight in self.weights.items()
+        ):
+            raise ValueError("Child count weights must be positive and within the bounds")
+        return self
+
+
+class ChildTotal(Model):
+    field: str
+    # Sum the product of these fields per child, with one rounding step after summing.
+    factors: list[str] = Field(min_length=1)
+    precision: int = Field(ge=0, le=12)
+    rounding: Literal["half_up", "half_even", "down"]
+
+
+class JoinedSlice(Model):
+    parent_fields: list[str] = Field(default_factory=list)
+    child_fields: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def fields(self):
+        if not self.parent_fields and not self.child_fields:
+            raise ValueError("A joined slice needs at least one field")
+        return self
+
+
+class OwnedChildren(ReviewedRelationship):
+    id: str = Field(min_length=1)
+    parent: str
+    child: str
+    fields: dict[str, str] = Field(min_length=1)
+    copied_fields: dict[str, str] = Field(default_factory=dict)
+    # Child field numbered 0, 1, ... in generation order within each new parent.
+    position_field: str | None = None
+    count: ChildCount
+    totals: list[ChildTotal] = Field(default_factory=list)
+    coverage: list[JoinedSlice] = Field(default_factory=list)
 
 
 class Recipe(Model):
@@ -232,12 +355,20 @@ class Recipe(Model):
     unresolved_policy: Literal["block", "skip_inferred"] = "block"
     entities: list[Entity] = Field(min_length=1)
     rules: list[Rule] = Field(default_factory=list)
+    eligible_references: list[EligibleReference] = Field(default_factory=list)
+    owned_children: list[OwnedChildren] = Field(default_factory=list)
     mess_rate: float = Field(default=0, ge=0, le=1)
     mess_targets: list[str] = Field(default_factory=list)
+    # Reviewed behavioral coverage; every behavior must pass for a build to publish.
+    coverage: list[SqliteBehavior] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def unique(self):
-        for items in ([e.table for e in self.entities], [r.id for r in self.rules]):
+        for items in (
+            [e.table for e in self.entities],
+            [r.id for r in self.rules + self.eligible_references + self.owned_children],
+            [b.id for b in self.coverage],
+        ):
             if len(set(items)) != len(items):
                 raise ValueError("Duplicate table or rule ID")
         return self

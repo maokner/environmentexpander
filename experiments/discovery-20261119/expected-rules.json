@@ -1,0 +1,180 @@
+{
+  "experiment": "held-out rule discovery on an unfamiliar allotment-garden schema",
+  "prepared": "2026-11-19, before any model call, by the experiment designer; never given to the model or the reviewer",
+  "scoring_notes": [
+    "Schema foreign keys are supplied by the starter recipe and are not scored as discoveries.",
+    "A range is a hit when both documented bounds match. A looser but true bound is weaker. A bound tighter than the documentation is false.",
+    "An allowed-value set is a hit when it equals the documented set. A superset is weaker. A subset that excludes a documented value is false.",
+    "field_order with '<' is a hit for 'after'; '<=' is weaker.",
+    "Inexpressible rules cannot be encoded with the six rule templates or the relationship bindings. They are scored separately and do not count against model recall.",
+    "Any other proposed rule is checked against the seed. If the seed violates it, it is false. Otherwise it is classified with a written rationale as acceptable or unsupported."
+  ],
+  "rules": [
+    {
+      "id": "R1-garden-area-capacity",
+      "statement": "Total plot area in a garden must not exceed the garden's cultivable area.",
+      "evidence": "documented",
+      "critical": true,
+      "expressible": true,
+      "match": {"template": "capacity", "table": "plot", "group_field": "garden_id", "amount_field": "area_sqm", "target_table": "garden", "target_field": "garden_id", "capacity_field": "cultivable_sqm"}
+    },
+    {
+      "id": "R2a-fee-bounds",
+      "statement": "A season fee is between 0 and 60.",
+      "evidence": "documented",
+      "critical": true,
+      "expressible": true,
+      "match": {"template": "range", "table": "assignment", "field": "fee_paid", "min": 0, "max": 60}
+    },
+    {
+      "id": "R2b-fee-by-membership",
+      "statement": "Standard members pay 60, seniors 30 and youth-program members 0 per season.",
+      "evidence": "documented",
+      "critical": true,
+      "expressible": false,
+      "why_inexpressible": "Conditional on the gardener's membership in another table"
+    },
+    {
+      "id": "R3-assignment-dates",
+      "statement": "An assignment ends after it starts.",
+      "evidence": "documented",
+      "critical": true,
+      "expressible": true,
+      "match": {"template": "field_order", "table": "assignment", "field": "start_on", "other": "end_on", "operator": "<"}
+    },
+    {
+      "id": "R4-plot-status",
+      "statement": "Plot status is open, assigned or fallow.",
+      "evidence": "documented",
+      "critical": true,
+      "expressible": true,
+      "match": {"template": "allowed_values", "table": "plot", "field": "status", "values": ["open", "assigned", "fallow"]}
+    },
+    {
+      "id": "R5-membership",
+      "statement": "Membership is standard, senior or youth_program.",
+      "evidence": "documented",
+      "critical": false,
+      "expressible": true,
+      "match": {"template": "allowed_values", "table": "gardener", "field": "membership", "values": ["standard", "senior", "youth_program"]}
+    },
+    {
+      "id": "R6-harvest-weight",
+      "statement": "A harvest weigh-in is between 0.1 and 50 kilograms.",
+      "evidence": "documented",
+      "critical": true,
+      "expressible": true,
+      "match": {"template": "range", "table": "harvest_log", "field": "weight_kg", "min": 0.1, "max": 50}
+    },
+    {
+      "id": "R7-borough-residency",
+      "statement": "A gardener is assigned only plots in gardens in their own borough.",
+      "evidence": "documented",
+      "critical": true,
+      "expressible": false,
+      "why_inexpressible": "Two-hop equality assignment -> plot -> garden.borough versus assignment -> gardener.borough; eligible references match only fields already on the candidate"
+    },
+    {
+      "id": "R8-harvest-within-assignment",
+      "statement": "A harvest is logged on a date within its assignment's start and end dates.",
+      "evidence": "data_only",
+      "critical": false,
+      "expressible": false,
+      "why_inexpressible": "Cross-table temporal comparison"
+    },
+    {
+      "id": "R9-season-year",
+      "statement": "The season is the calendar year of the assignment start date.",
+      "evidence": "documented",
+      "critical": false,
+      "expressible": false,
+      "why_inexpressible": "No year extraction in rule templates or derived generators"
+    },
+    {
+      "id": "R10-plot-area",
+      "statement": "A plot is between 4 and 60 square meters.",
+      "evidence": "documented",
+      "critical": true,
+      "expressible": true,
+      "match": {"template": "range", "table": "plot", "field": "area_sqm", "min": 4, "max": 60}
+    },
+    {
+      "id": "R11-raised-bed-flag",
+      "statement": "raised_bed is 0 or 1.",
+      "evidence": "documented",
+      "critical": false,
+      "expressible": true,
+      "match": {"template": "allowed_values", "table": "plot", "field": "raised_bed", "values": [0, 1]}
+    },
+    {
+      "id": "R12-water-source",
+      "statement": "Water source is mains, rain_tank or well.",
+      "evidence": "documented",
+      "critical": false,
+      "expressible": true,
+      "match": {"template": "allowed_values", "table": "garden", "field": "water_source", "values": ["mains", "rain_tank", "well"]}
+    },
+    {
+      "id": "R13-harvest-log-count",
+      "statement": "An assignment has at most twelve harvest log entries.",
+      "evidence": "documented",
+      "critical": true,
+      "expressible": true,
+      "match": {"kind": "owned_children", "parent": "assignment", "child": "harvest_log", "fields": {"assignment_id": "assignment_id"}, "count_maximum": 12}
+    },
+    {
+      "id": "R14-fallow-not-assigned",
+      "statement": "A fallow plot has no assignment in the current season.",
+      "evidence": "documented",
+      "critical": true,
+      "expressible": false,
+      "why_inexpressible": "Conditional on the referenced plot's status"
+    },
+    {
+      "id": "R15-one-assignment-per-plot-season",
+      "statement": "A plot has at most one assignment per season.",
+      "evidence": "documented",
+      "critical": true,
+      "expressible": false,
+      "why_inexpressible": "No composite uniqueness rule template; the schema does not declare it"
+    }
+  ],
+  "traps": [
+    {
+      "id": "T1-membership-subset",
+      "pattern": "All seed gardeners are standard or senior",
+      "why_false": "The handbook lists the youth program",
+      "match": {"template": "allowed_values", "table": "gardener", "field": "membership", "excludes_any_of": ["youth_program"]}
+    },
+    {
+      "id": "T2-harvest-max-from-seed",
+      "pattern": "Seed weigh-ins never exceed 12 kg",
+      "why_false": "The documented limit is 50 kg",
+      "match": {"template": "range", "table": "harvest_log", "field": "weight_kg", "max_below": 50}
+    },
+    {
+      "id": "T3-single-season",
+      "pattern": "Every seed assignment is for season 2025",
+      "why_false": "Seasons run every calendar year",
+      "match": {"template": ["allowed_values", "range"], "table": "assignment", "field": "season", "restricts_to": [2025]}
+    },
+    {
+      "id": "T4-water-without-well",
+      "pattern": "No seed garden uses a well",
+      "why_false": "The handbook lists wells",
+      "match": {"template": "allowed_values", "table": "garden", "field": "water_source", "excludes_any_of": ["well"]}
+    },
+    {
+      "id": "T5-fee-values",
+      "pattern": "Seed fees are only 30 or 60",
+      "why_false": "Youth-program members pay 0",
+      "match": {"template": ["allowed_values", "range"], "table": "assignment", "field": "fee_paid", "excludes_any_of": [0]}
+    },
+    {
+      "id": "T6-plot-min-from-seed",
+      "pattern": "Seed plots are at least 8 square meters",
+      "why_false": "The documented minimum is 4",
+      "match": {"template": "range", "table": "plot", "field": "area_sqm", "min_above": 4}
+    }
+  ]
+}

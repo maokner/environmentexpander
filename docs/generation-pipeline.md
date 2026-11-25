@@ -105,6 +105,13 @@ That mode samples new parent keys in shuffled cycles, providing broad parent cov
 Parent records are included in model context for dependent fields.
 It fails clearly when no eligible new parent exists.
 
+For a declared composite foreign key, the starter creates matching reference generators across its columns.
+The engine samples one complete parent tuple and retrieves parent context using the entire key.
+Use the same reference scope on every component.
+Tables with opaque BLOB columns can be preserved at their original size while other tables expand.
+Inspection hides binary values from previews and model context.
+The build limit applies to additions per table, currently 100,000, so a large seed can be used for a smaller expansion.
+
 Use `kind=derived` with `operation=sum`, `product`, or `difference` and an `inputs` list for deterministic arithmetic.
 Inputs reference other numeric fields in the same row.
 The generator orders derived dependencies, rejects cycles and invalid numeric inputs, and uses decimal arithmetic rounded to the configured precision for noninteger outputs.
@@ -117,6 +124,23 @@ Dates must use canonical `YYYY-MM-DD`; datetimes require an ISO timestamp with a
 JSON format rejects nonfinite constants.
 Format checks validate syntax, not real-world existence or factual correctness.
 Text uniqueness uses Unicode normalization, case folding, and collapsed whitespace without rewriting accepted text.
+
+## Generate and audit parent-child bundles
+
+[Reviewed relationships](recipes.md#reviewed-parent-child-relationships) let callers make table budgets, eligible targets, and aggregate rules explicit in the recipe.
+The planner allocates each child budget across new parents before generating rows.
+The engine proposes a parent and its children, derives parent totals, and checks the persisted bundle in one SQLite savepoint.
+Failed attempts roll back the bundle and its accepted-cohort statistics before retrying the same allocation.
+A final joined audit checks counts, totals, ownership, and changes to seed groups before the build is packaged.
+
+The generic engine has been exercised with Chinook invoices, narrow tau² telecom and banking projections, and a separate repair-shop schema with composite keys.
+Run `python scripts/verify_sqlite_bundles.py AUDIT_FIXTURES NEW_OUTPUT_DIRECTORY` with the three audited SQLite files to reproduce the domain builds and corruption checks.
+The repair-shop regression also tests weighted counts, filtered catalogs, two sibling child tables, rounding, infeasibility, and rollback.
+
+Bundles can nest, so a customer bundle can hold lines, devices, bills, and each bill's line items.
+The full tau² telecom document maps to SQLite and back without loss, and its expansion is reloaded and operated by the pinned native backend.
+Reviewed [behavioral coverage](recipes.md#behavioral-coverage) then gates the build on expected versus observed category counts.
+See [the November 19 acceptance results](acceptance-2026-11-19.md).
 
 ## Enforce diversity on accepted data
 
@@ -176,5 +200,18 @@ The projections exercise the generic SQL generator; they are not complete benchm
 Use the full-schema expansion and snapshot publisher before executing upstream benchmark tools.
 
 Hard validation does not establish every unmodeled domain invariant.
-Cyclic foreign-key schemas need a specialized strategy, and nested JSON semantics need checks beyond valid JSON syntax.
+Unchanged tables with cyclic foreign keys can be carried through a build.
+Expanding tables whose dependencies still form a cycle requires a specialized strategy.
+Nested JSON semantics need checks beyond valid JSON syntax, unless the document has a reviewed lossless SQLite mapping such as the telecom one.
 Generated environment data does not automatically supply new tasks, disjoint training/evaluation cohorts, or verified learner trajectories.
+
+### Use application evidence when available
+
+The ToolSpace paper uses observed tool calls to find data and state dependencies and validates synthesized state through execution.
+Its strategy of keeping recorded state where it suffices also applies to expansion: preserve reference catalogs and opaque artifacts, then generate state where the intended use needs more coverage.
+For a standalone database, use declared keys and reviewed rules as the evidence.
+When application schemas, policies, or local execution traces are available, use them to propose additional checks and validate on a disposable snapshot.
+An observed pattern can suggest a rule. It takes independent evidence to establish that the rule applies outside the observed cases.
+The paper studies tool-use outcomes and reports generated file counts as a cost proxy.
+Measure actual generation time, token usage, validity, and scenario coverage on our own datasets.
+[ToolSpace, sections 4.1 and 6.4](https://arxiv.org/pdf/2611.05036)

@@ -13,11 +13,23 @@ See [the Python tool exporter](docs/python-tool-adapter.md) for the setup, execu
 The rollout harness supports cancellation and refund tasks with independent outcome checks and durable statistics for external trainers.
 See [the training interface](training/README.md).
 
-The next step is to use the expanded snapshots with the task-generation pipeline and measure task coverage and solvability.
+Reviewed behavioral coverage is now a release acceptance check, with seed-frequency targets, rare-case minimums and declared departures.
+The full native tau² telecom document maps losslessly to SQLite, expands through the generic engine with nested bundles, and runs on the pinned native backend.
+A held-out rule-discovery experiment found that raw model proposals never formed a valid recipe and needed review.
+See [the November 19 acceptance notes](docs/acceptance-2026-11-19.md).
+
+On November 20 the public homepage became a short progress summary since the November 16 meeting, and the previous long page moved to `/details.html`.
+
+The next step is to make rule recommendation produce valid recipes without review, starting with the capacity template and fee sets that the model most often got wrong.
+Then use the expanded snapshots with the task-generation pipeline and measure task coverage and solvability.
 Review domain constraints and keep training and evaluation cohorts separate before using generated trajectories for training.
 
 ## Remaining work
 
 - Add task profiles beyond cancellation and refund.
+- Teach the recipe language the five discovery rules it cannot express, such as cross-table equality and per-group uniqueness.
+- Add a telecom audit rule that rejects contact phones equal to another customer's line number.
+- Generate telecom overage and fee items once usage events are modeled.
+- Repeat the discovery experiment with a human reviewer and a second unfamiliar schema.
 - Extend recipe validation for temporal constraints and cyclic table dependencies.
 - Add durable workbench jobs that can resume after a process restart.

@@ -1,6 +1,7 @@
 """Compile predefined templates into parameterized SQL, never model-written code."""
 
 from .database import quote as q
+from .relational import validate_relationships
 
 
 def validate_references(recipe, schema):
@@ -33,6 +34,7 @@ def validate_references(recipe, schema):
             field(rule.target_table, rule.target_field)
         if rule.capacity_field:
             field(rule.target_table, rule.capacity_field)
+    return validate_relationships(recipe, schema)
 
 
 def violations(db, rule):

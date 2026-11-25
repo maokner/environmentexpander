@@ -9,6 +9,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from .spec import Model
 
 
@@ -120,9 +122,13 @@ def _call_cli(prompt, output_model, timeout, backend):
         )
         if payload is None:
             payload = json.loads(envelope["result"] if backend == "claude" else envelope["text"])
-        result = output_model.model_validate(payload)
     except (KeyError, TypeError, json.JSONDecodeError) as exc:
         raise ValueError(f"{label} did not return valid structured output") from exc
+    try:
+        result = output_model.model_validate(payload)
+    except ValidationError as exc:
+        exc.model_output, exc.model_envelope = payload, envelope
+        raise
     return result, envelope
 
 
@@ -137,14 +143,40 @@ def call(prompt, output_model, log_dir=None, timeout=180, backend="grok", cache_
 
         cache = GenerationCache(cache_dir, prompt, output_model, backend)
         cached = cache.read(output_model)
-    if cached is not None:
-        result, envelope = cached
-    elif backend == "gateway":
-        from .gateway import generate
+    try:
+        if cached is not None:
+            result, envelope = cached
+        elif backend == "gateway":
+            from .gateway import generate
 
-        result, envelope = generate(prompt, output_model, timeout)
-    else:
-        result, envelope = _call_cli(prompt, output_model, timeout, backend)
+            result, envelope = generate(prompt, output_model, timeout)
+        else:
+            result, envelope = _call_cli(prompt, output_model, timeout, backend)
+    except ValidationError as exc:
+        if log_dir and hasattr(exc, "model_output"):
+            # The model was billed for this answer; record it and its usage without accepting it.
+            Path(log_dir).mkdir(parents=True, exist_ok=True)
+            with (Path(log_dir) / "rejected-calls.jsonl").open("a") as log:
+                envelope = exc.model_envelope
+                log.write(
+                    json.dumps(
+                        {
+                            "backend": backend,
+                            "model_usage": envelope.get("modelUsage"),
+                            "duration": time.monotonic() - started,
+                            "usage": envelope.get("usage"),
+                            "generation_settings": envelope.get("generation_settings"),
+                            "cost_usd": envelope.get("total_cost_usd"),
+                            "prompt": prompt,
+                            "rejected_output": exc.model_output,
+                            "validation_errors": json.loads(
+                                exc.json(include_url=False, include_context=False)
+                            ),
+                        }
+                    )
+                    + "\n"
+                )
+        raise
     if cache is not None and cached is None:
         cache.write(result, envelope)
     if log_dir:

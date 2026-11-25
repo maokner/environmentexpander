@@ -3,10 +3,11 @@
 import argparse
 import json
 import os
+import sqlite3
 from pathlib import Path
 
 from .database import backup, inspect
-from .engine import build, dump
+from .engine import audit_expansion, build, dump
 from .recipe import recommend, starter
 from .spec import Recipe
 
@@ -52,6 +53,12 @@ def main():
     gen.add_argument("recipe", type=Path)
     gen.add_argument("--output", type=Path, default=Path("runs/builds"))
     gen.add_argument("--no-model", action="store_true")
+    check = commands.add_parser(
+        "audit", help="Check an expanded SQLite database against a seed and recipe"
+    )
+    check.add_argument("environment", type=Path)
+    check.add_argument("recipe", type=Path)
+    check.add_argument("database", type=Path)
     gen.add_argument(
         "--cache",
         type=Path,
@@ -135,7 +142,15 @@ def main():
         if args.add_rows is not None and args.add_rows < 0:
             parser.error("--add-rows must be nonnegative")
         targets = (
-            {t["name"]: t["count"] + args.add_rows for t in schema["tables"]}
+            {
+                t["name"]: t["count"]
+                + (
+                    0
+                    if any(c["opaque"] and not c["hidden"] for c in t["columns"])
+                    else args.add_rows
+                )
+                for t in schema["tables"]
+            }
             if args.add_rows is not None
             else None
         )
@@ -150,14 +165,27 @@ def main():
         )
         dump(args.output, result.model_dump())
         print(args.output)
+    elif args.command == "audit":
+        try:
+            result = audit_expansion(
+                args.environment, Recipe.model_validate_json(args.recipe.read_text()), args.database
+            )
+        except (ValueError, sqlite3.Error) as exc:
+            parser.error(str(exc))
+        print(json.dumps(result, indent=2))
+        if not result["hard_pass"]:
+            raise SystemExit(1)
     else:
-        result = build(
-            args.environment,
-            Recipe.model_validate_json(args.recipe.read_text()),
-            args.output,
-            not args.no_model,
-            cache_dir=args.cache,
-        )
+        try:
+            result = build(
+                args.environment,
+                Recipe.model_validate_json(args.recipe.read_text()),
+                args.output,
+                not args.no_model,
+                cache_dir=args.cache,
+            )
+        except (ValueError, sqlite3.Error) as exc:
+            parser.error(str(exc))
         print(json.dumps(result, indent=2))
 
 

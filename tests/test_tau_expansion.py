@@ -207,3 +207,15 @@ def test_airline_money_check_uses_cents_without_float_rounding_errors(airline):
     additions["flights"]["new-flight"]["dates"]["2024-05-20"]["prices"]["economy"] = 0.29
     reservation["payment_history"][0]["amount"] = 0.87
     assert audit(original, additions, "airline")["passed"]
+
+
+def test_repeated_baskets_require_explicit_policy_and_keep_financial_checks(retail):
+    original, additions = retail
+    repeated = copy.deepcopy(additions["orders"]["new-record"])
+    repeated["order_id"] = "second-record"
+    additions["orders"]["second-record"] = repeated
+    additions["users"]["new-user"]["orders"].append("second-record")
+    assert not audit(original, additions, "retail")["passed"]
+    assert audit(original, additions, "retail", unique_baskets=False)["passed"]
+    repeated["payment_history"][0]["amount"] += 1
+    assert not audit(original, additions, "retail", unique_baskets=False)["passed"]

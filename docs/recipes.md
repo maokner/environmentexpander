@@ -3,7 +3,7 @@
 For joint model fields, coherent source groups, derived arithmetic, field formats, distribution targets, and cache replay, see [the reusable pipeline](generation-pipeline.md).
 
 Recipes are versioned JSON documents validated by `expander/spec.py`.
-They contain an entity entry for each imported table, a generator for each writable field, additional rules, and optional mess settings.
+They contain an entity entry for each imported table, a generator for each writable field, additional rules, and optional relationship and mess settings.
 Generated columns are preserved and omitted from inserts.
 The database schema, triggers, and original rows remain unchanged.
 
@@ -31,6 +31,9 @@ SQL identifiers are quoted, values are bound parameters, and the model never sup
 Schema extraction adds single-column foreign-key rules, including references that omit the target primary-key column.
 Starter recipes use new sequences for primary keys and single-column unique fields, preserve the numeric affinity of numeric sequences, and leave all-null optional fields empty.
 Other constraints, including CHECK expressions and composite keys, remain enforced by SQLite even when they have no editable rule row.
+For a declared composite foreign key, the starter assigns reference generators to its columns together where the key can be sampled as a unit.
+Matching reference generators use one parent tuple and must agree on `reference_scope`.
+For overlapping keys, the starter gives wider keys priority and SQLite still checks every declared constraint.
 
 ## Field generators
 
@@ -66,10 +69,154 @@ Table dependencies are ordered using foreign keys and reference generators; cycl
 `seed` controls programmatic randomness.
 Fresh model calls can vary; current model logs preserve requests and responses but are not a replay cache.
 
+## Reviewed parent-child relationships
+
+Add `owned_children` and `eligible_references` to a starter recipe JSON, then set the affected field generators to `{"kind": "bound"}`.
+Each binding has an `id`, `source`, `evidence`, and `confirmed`.
+Set `confirmed: true` after checking the relationship, its exceptions, and the count policy against the seed and any application documentation.
+A binding with `source: "schema"` must match a declared foreign key.
+For relationships such as payment ownership that the application enforces outside SQLite, use reviewed `documented`, `manual`, or `inferred` evidence.
+The starter continues to work with ordinary row generators.
+
+An `owned_children` entry groups each new parent with its children.
+For example, set `InvoiceLine.InvoiceId` and `Invoice.Total` to `kind: "bound"` and add this entry.
+
+```json
+{
+  "id": "invoice-lines",
+  "parent": "Invoice",
+  "child": "InvoiceLine",
+  "fields": {"InvoiceId": "InvoiceId"},
+  "source": "schema",
+  "evidence": "Declared InvoiceLine foreign key",
+  "confirmed": true,
+  "count": {
+    "minimum": 1,
+    "maximum": 14,
+    "evidence": "Observed line counts per seed invoice"
+  },
+  "totals": [
+    {"field": "Total", "factors": ["UnitPrice", "Quantity"], "precision": 2, "rounding": "half_up"}
+  ],
+  "coverage": [
+    {"parent_fields": ["BillingCountry"], "child_fields": ["UnitPrice"]}
+  ]
+}
+```
+
+`fields` maps child fields to a unique, non-null parent key, including composite keys.
+Use `copied_fields` to copy additional parent attributes into child fields, for example the parent's region into a child region used to filter its catalog references.
+A parent may own several child tables.
+Each child table has one owner.
+A child table may itself own children, so a customer can own lines and bills while each bill owns its line items.
+The whole tree is generated, checked, and rolled back as one bundle.
+Set `position_field` to number children 0, 1, and so on within each new parent, for example a list position in a nested native document.
+
+The count policy applies to additions, and each table's `target_count` remains the final row count.
+Omit `weights` to sample observed counts, including zero where present and within bounds, or specify positive weights keyed by preferred child count.
+The planner uses these preferences and adjusts allocations within the hard minimum and maximum to meet the exact child budget.
+When the budget forces a boundary, all parents receive that boundary count.
+When the seed has no usable observations and bounds leave a choice, supply explicit weights.
+Keep assumptions for small seeds in the count policy's evidence.
+
+Each total sums the product of its named numeric factors per child and rounds the sum once.
+An empty group totals zero.
+Choose `half_up` for ties away from zero, `half_even` for ties to the even digit, or `down` for rounding toward zero.
+Totals are checked again against values persisted by SQLite.
+
+An `eligible_references` entry samples all its output fields from the same target row.
+For example, a banking recipe can use this binding with `kind: "bound"` on `payment.account_id` and `payment.owner_id`.
+
+```json
+{
+  "id": "payment-account-owner",
+  "table": "payment",
+  "target_table": "account",
+  "fields": {"account_id": "id", "owner_id": "owner_id"},
+  "scope": "generated",
+  "source": "documented",
+  "evidence": "A payment belongs to the owner of the referenced account",
+  "confirmed": true
+}
+```
+
+`fields` must include a declared unique key on the target.
+An optional `match` maps already generated source fields to target fields that must be equal before sampling.
+For example, `"match": {"market": "market"}` selects only catalog rows for the candidate's market.
+Set `scope` to `all`, `seed`, or `generated` to control which target rows are eligible.
+A candidate with an empty eligible pool can retry within the configured attempt limit.
+The failure identifies the binding and filter.
+
+```sh
+expander import source.sqlite environment
+expander build environment reviewed-recipe.json --no-model --output builds
+expander audit environment reviewed-recipe.json builds/<id>/clean.sqlite
+```
+
+`audit` checks the saved database against the recipe and seed and exits nonzero on a failed check.
+It also profiles draft relationships and lists those awaiting confirmation.
+Run it with the starter-sized targets for seed review.
+The build report's `joined_audit` shows seed exceptions, affected seed parents, child-count histograms, and the requested joined slices for seed and generated records.
+`bundles` shows attempts and rejection reasons.
+Untouched inherited exceptions in reviewed relationships are recorded, while a change to an owned seed group fails acceptance.
+Original SQLite checks and confirmed row rules still apply.
+
+## Nested bundles, lookups, and formatted text
+
+An eligible reference with `"scope": "bundle"` draws only rows generated earlier in the same root bundle.
+For example, a bill line item may only charge a line owned by the bill's customer.
+The validator requires the target table to be generated earlier in the same ownership tree.
+Set `"exclusive": true` on a generated-scope reference when each target row may be used at most once, such as one device per line.
+
+A count policy with `"each": "<reference id>"` creates exactly one child for each row that the named bundle-scope reference can draw, and uses each row once.
+That child's `target_count` must be `null`, because the planner resolves it from the generated parents.
+The resolved counts appear in the report as `resolved_target_counts`.
+
+The `pattern` generator replaces each `#` with a random digit, for example `"555-8##-####"`.
+The `lookup` generator follows declared foreign keys named in `via` and reads `target_field` from the last row reached.
+For example, `{"kind": "lookup", "via": ["line_id", "plan_id"], "target_field": "price_per_month"}` prices a charge from the line's plan.
+Each hop must be one declared foreign key.
+
+The derived `format` operation renders a `template` such as `"{plan_name} - Line {phone}"`.
+Its placeholders must be exactly its `inputs`, optionally with the `lower`, `upper`, or `slug` filter.
+Templates cannot contain any other braces, attributes, or expressions.
+An entity's `context` holds values computed for each candidate and available to derived fields, but never stored.
+
+A sample generation group with `match` samples only seed rows whose field equals the candidate's bound field, such as the seed bill at the same list position.
+Add `match_siblings` with the owner key fields to also require that the seed owner had as many children as the new parent will have.
+This copies whole histories, so a customer with three bills gets the status sequence of a seed customer with three bills.
+
+The audit recomputes every lookup and derived field from the persisted rows and reports stale values under `joined.derived_fields`.
+Bundle-scope references are also checked against each row's root bundle.
+
+## Behavioral coverage
+
+Integrity checks show that each generated record is valid.
+They cannot show that an ordinary seed behavior survived expansion.
+Add reviewed behaviors to the recipe's `coverage` list to make that an acceptance check.
+
+Each behavior names a feature, a policy, evidence, and `confirmed`.
+A feature is one of the following known extractors.
+
+- `fields` counts combinations of columns in one table.
+- `child_count` counts children per parent for a named owned relationship, with an optional `maximum_bucket`.
+- `matches` tests whether row fields equal the fields of the row they reference.
+
+The policy says what is expected.
+
+- `seed_frequency` keeps each category's seed share within `max(absolute * n, z * sqrt(n * p * (1 - p)))`, with `z` 4 by default.
+  A category that never occurs in the seed must not appear in generated records.
+- `minimum` requires a rare but valid category at least a stated number of times.
+- `departure` declares generated shares that deliberately differ from the seed and requires a written `rationale`.
+
+The build fails with `Reviewed coverage failed` and writes no package when a behavior fails.
+`audit` reports the same expected and observed counts per category under `coverage`.
+Coverage features never contain code or SQL.
+
 ## Generation and audits
 
 The generator audits the seed against selected hard rules before adding data.
-Each candidate is inserted under a SQLite savepoint and rolled back if a database constraint or selected hard rule fails.
+Each candidate row or parent-child bundle is inserted under a SQLite savepoint and rolled back if a database constraint or selected hard rule fails.
 A final audit includes integrity and foreign-key checks.
 The generator also compares original records and requested final counts, catching trigger side effects.
 

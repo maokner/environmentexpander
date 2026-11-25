@@ -78,6 +78,15 @@ class DiversityPolicy:
             self.novel[index] += key not in self.baselines[index]
         self.count += 1
 
+    def undo(self, candidate):
+        self.count -= 1
+        for index, target in enumerate(self.targets):
+            key = signature(candidate, target.fields)
+            self.counts[index][key] -= 1
+            if not self.counts[index][key]:
+                del self.counts[index][key]
+            self.novel[index] -= key not in self.baselines[index]
+
     def report(self):
         checks = []
         for index, target in enumerate(self.targets):

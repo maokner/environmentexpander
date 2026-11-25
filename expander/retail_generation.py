@@ -45,22 +45,154 @@ class Identifiers:
                 return key
 
 
-def generate_retail(original, user_keys, seed=0, *, payment_sources=None):
-    """Add one seed-sized user cohort and order cohort, preserving every seed record."""
-    if len(user_keys) != len(original["users"]):
-        raise ValueError("This retail adapter requires one additional seed-sized user cohort")
+SHIPPED = ("processed", "delivered")
+CANCEL_REASONS = ("no longer needed", "ordered by mistake")
+
+
+def address_shape(address, home):
+    """How a shipping address differs from the customer's profile address."""
+    if address == home:
+        return "profile"
+    if address["state"] != home["state"]:
+        return "other_state"
+    if address["city"] != home["city"]:
+        return "same_state_other_city"
+    return "same_city_other_street"
+
+
+class Deck:
+    """Shuffled cycles over immutable seed records, preserving each cycle's frequencies."""
+
+    def __init__(self, items, rng):
+        self.items, self.rng, self.cards = list(items), rng, []
+
+    def draw(self, accept=None):
+        for _ in range(2):
+            if not self.cards:
+                self.cards = self.items.copy()
+                self.rng.shuffle(self.cards)
+            for index in range(len(self.cards) - 1, -1, -1):
+                if accept is None or accept(self.cards[index]):
+                    return self.cards.pop(index)
+            self.cards = []
+        raise ValueError("No seed record satisfies the template requirements")
+
+
+class Geography:
+    """Alternate shipping addresses reuse seed geographic tuples with new street numbers."""
+
+    def __init__(self, reference):
+        addresses = [u["address"] for u in reference["users"].values()] + [
+            o["address"] for o in reference["orders"].values()
+        ]
+        self.tuples = sorted({(a["country"], a["state"], a["city"], a["zip"]) for a in addresses})
+        self.streets = sorted(
+            {a["address1"].split(" ", 1)[1] for a in addresses if " " in a["address1"]}
+        )
+        self.suites = sorted({a["address2"] for a in addresses})
+
+    def candidates(self, home, shape):
+        country, state, city, zip_code = (
+            home["country"],
+            home["state"],
+            home["city"],
+            home["zip"],
+        )
+        return [
+            t
+            for t in self.tuples
+            if t[0] == country
+            and (
+                (shape == "other_state" and t[1] != state)
+                or (shape == "same_state_other_city" and t[1] == state and t[2] != city)
+                or (
+                    shape == "same_city_other_street"
+                    and t[1:3] == (state, city)
+                    and t[3] != zip_code
+                )
+            )
+        ]
+
+    def supports(self, home, shapes):
+        return all(self.candidates(home, shape) for shape in shapes if shape != "profile")
+
+    def alternate(self, home, shape, rng):
+        country, state, city, zip_code = rng.choice(self.candidates(home, shape))
+        return {
+            "address1": f"{rng.randint(1, 9999)} {rng.choice(self.streets or ['Main Street'])}",
+            "address2": rng.choice(self.suites) if self.suites else "",
+            "city": city,
+            "country": country,
+            "state": state,
+            "zip": zip_code,
+        }
+
+
+def generate_retail(
+    original,
+    user_keys,
+    seed=0,
+    *,
+    payment_sources=None,
+    name_vocabulary=None,
+    unique_baskets=True,
+    reference=None,
+    split_shipment_rate=0.2,
+):
+    """Add customers modeled on whole seed customer histories, preserving every record.
+
+    ``original`` is the current state: its records are preserved and its identifiers,
+    names and emails are never reused. ``reference`` is the immutable seed that supplies
+    customer-history templates and defaults to ``original``. Each generated customer copies
+    one template's payment-method structure and, per order, its status, basket size,
+    payment method, transaction pattern, fulfillment presence and shipping-address shape.
+    Baskets, names, emails, addresses and identifiers are new. Templates are drawn in
+    shuffled full cycles, so every complete cycle reproduces seed frequencies exactly.
+    """
+    reference = original if reference is None else reference
+    if not user_keys:
+        raise ValueError("Request at least one generated customer")
     if len(set(user_keys)) != len(user_keys) or set(user_keys) & original["users"].keys():
         raise ValueError("Generated user keys must be new and unique")
+    if not 0 <= split_shipment_rate <= 1:
+        raise ValueError("Split shipment rate must be between zero and one")
     rng = random.Random(seed)
     identifiers = Identifiers(original)
     expanded = copy.deepcopy(original)
     profiles = list(original["users"].values())
-    profile_deck = profiles.copy()
-    address_deck = [u["address"] for u in profiles]
-    rng.shuffle(profile_deck)
-    rng.shuffle(address_deck)
+    templates = list(reference["users"].values())
+    if not templates:
+        raise ValueError("The reference seed has no customers")
+    linked = [oid for user in templates for oid in user["orders"]]
+    sizes = [len(o["items"]) for o in reference["orders"].values()]
+    if (
+        not sizes
+        or min(sizes) < 1
+        or sorted(linked) != sorted(reference["orders"])
+        or any(
+            oid not in reference["users"].get(order["user_id"], {}).get("orders", [])
+            for oid, order in reference["orders"].items()
+        )
+    ):
+        raise ValueError("Source orders must be nonempty and linked exactly once to their users")
+    for user in templates:
+        for oid in user["orders"]:
+            order = reference["orders"][oid]
+            pattern = [t["transaction_type"] for t in order["payment_history"]]
+            if pattern not in (["payment"], ["payment", "refund"]):
+                raise ValueError(f"Unsupported template payment history in {oid}")
+            if order.get("cancel_reason") not in (None, *CANCEL_REASONS):
+                raise ValueError(f"Unsupported template cancellation reason in {oid}")
+    template_deck = Deck(templates, rng)
+    home_deck = Deck([u["address"] for u in templates], rng)
+    geography = Geography(reference)
     first_names = sorted({u["name"]["first_name"] for u in profiles})
     last_names = sorted({u["name"]["last_name"] for u in profiles})
+    if name_vocabulary is not None:
+        first_names = sorted(set(name_vocabulary["first_names"]))
+        last_names = sorted(set(name_vocabulary["last_names"]))
+        if not first_names or not last_names:
+            raise ValueError("Explicit name vocabulary must contain first and last names")
     used_names = {(token(u["name"]["first_name"]), token(u["name"]["last_name"])) for u in profiles}
     capacity = len({token(name) for name in first_names}) * len(
         {token(name) for name in last_names}
@@ -71,7 +203,7 @@ def generate_retail(original, user_keys, seed=0, *, payment_sources=None):
         )
     payment_templates = [
         p
-        for u in profiles
+        for u in templates
         for p in u["payment_methods"].values()
         if payment_sources is None or p["source"] in payment_sources
     ]
@@ -86,16 +218,8 @@ def generate_retail(original, user_keys, seed=0, *, payment_sources=None):
     formats = [FORMATS[i % len(FORMATS)] for i in range(len(user_keys))]
     rng.shuffle(domains)
     rng.shuffle(formats)
-    order_counts = [len(u["orders"]) for u in profiles]
-    statuses = [o["status"] for o in original["orders"].values()]
-    sizes = [len(o["items"]) for o in original["orders"].values()]
-    if not sizes or min(sizes) < 1 or sum(order_counts) != len(sizes):
-        raise ValueError("Source orders must be nonempty and linked exactly once to their users")
-    rng.shuffle(order_counts)
-    rng.shuffle(statuses)
-    rng.shuffle(sizes)
     product_weights = Counter(
-        item["product_id"] for order in original["orders"].values() for item in order["items"]
+        item["product_id"] for order in reference["orders"].values() for item in order["items"]
     )
     variants = {
         key: [v for v in product["variants"].values() if v["available"]]
@@ -115,11 +239,18 @@ def generate_retail(original, user_keys, seed=0, *, payment_sources=None):
     ]
     seen_baskets = {basket_signature(order) for order in original["orders"].values()}
     manifest = {
-        "version": 5,
+        "version": 6,
+        "unique_baskets": unique_baskets,
+        "explicit_name_vocabulary": name_vocabulary is not None,
         "payment_sources": list(payment_sources) if payment_sources is not None else None,
+        "reference_customers": len(templates),
+        "reference_orders": len(reference["orders"]),
+        "complete_template_cycles": len(user_keys) // len(templates),
+        "partial_template_cycle_customers": len(user_keys) % len(templates),
+        "split_shipment_rate": split_shipment_rate,
         "full_names_unique_across_seed_and_generated": True,
         "seed": seed,
-        "method": "Catalog-based novel baskets with seed status, basket-size, and orders-per-user quotas; coherent payment and shipment histories; recombined customer names and geographic groups; six email domains and eight name-derived formats with optional random suffixes.",
+        "method": "Whole seed customer histories as templates: payment-method structure, and per order the status, basket size, payment method, transaction pattern, fulfillment presence and shipping-address shape. New catalog baskets, names, emails, street addresses and identifiers. Alternate shipping addresses reuse seed geographic tuples. Processed and delivered orders with three or more items split into two shipments at the declared rate.",
         "identity_policy": {
             "domains": list(DOMAINS),
             "formats": list(FORMATS),
@@ -129,15 +260,18 @@ def generate_retail(original, user_keys, seed=0, *, payment_sources=None):
         "opening_gift_balances": {},
         "rejected_baskets": 0,
     }
-    position = 0
-    for index, (key, count) in enumerate(zip(user_keys, order_counts, strict=True)):
-        user = copy.deepcopy(profile_deck[index])
+    for index, key in enumerate(user_keys):
+        template = template_deck.draw()
+        plan = [reference["orders"][oid] for oid in template["orders"]]
+        shapes = {address_shape(o["address"], template["address"]) for o in plan}
+        home = home_deck.draw(lambda address, needed=shapes: geography.supports(address, needed))
+        user = copy.deepcopy(template)
         user["orders"] = []
         if "user_id" in user:
             user["user_id"] = key
         for _ in range(1000):
             name = {"first_name": rng.choice(first_names), "last_name": rng.choice(last_names)}
-            address = copy.deepcopy(address_deck[index])
+            address = copy.deepcopy(home)
             identity = (name["first_name"], name["last_name"], address["zip"])
             full_name = (token(name["first_name"]), token(name["last_name"]))
             if identity not in identities and full_name not in used_names:
@@ -151,28 +285,35 @@ def generate_retail(original, user_keys, seed=0, *, payment_sources=None):
             address["address1"] = f"{rng.randint(1, 9999)} {street[1]}"
         user.update(name=name, address=address)
         user["email"] = varied_email(name, domains[index], formats[index], emails, rng)
-        payments = {}
-        methods = [
-            p
-            for p in user["payment_methods"].values()
-            if payment_sources is None or p["source"] in payment_sources
-        ]
-        if not methods:
-            methods = [rng.choice(payment_templates)]
-        for payment in methods:
+        payments, method_map = {}, {}
+        for old_id, payment in template["payment_methods"].items():
+            if payment_sources is not None and payment["source"] not in payment_sources:
+                continue
             payment = copy.deepcopy(payment)
             payment_id = identifiers.new(payment["source"])
             payment["id"] = payment_id
             if payment["source"] == "credit_card":
                 payment["last_four"] = f"{rng.randrange(10000):04d}"
             payments[payment_id] = payment
+            method_map[old_id] = payment_id
         if not payments:
-            raise ValueError("A source customer has no payment method")
+            payment = copy.deepcopy(rng.choice(payment_templates))
+            payment_id = identifiers.new(payment["source"])
+            payment["id"] = payment_id
+            if payment["source"] == "credit_card":
+                payment["last_four"] = f"{rng.randrange(10000):04d}"
+            payments[payment_id] = payment
+        substitute = next(iter(payments))
         user["payment_methods"] = payments
         net_gift_spend = Counter()
-        for _ in range(count):
-            status, size = statuses[position], sizes[position]
-            position += 1
+        for source_order in plan:
+            status, size = source_order["status"], len(source_order["items"])
+            shape = address_shape(source_order["address"], template["address"])
+            ship_to = (
+                copy.deepcopy(address)
+                if shape == "profile"
+                else geography.alternate(address, shape, rng)
+            )
             for _ in range(5000):
                 items = []
                 choices = catalog_choices.copy()
@@ -195,55 +336,50 @@ def generate_retail(original, user_keys, seed=0, *, payment_sources=None):
                 order = {
                     "order_id": identifiers.new("order"),
                     "user_id": key,
-                    "address": copy.deepcopy(address),
+                    "address": ship_to,
                     "items": items,
                     "fulfillments": [],
                     "status": status,
                     "payment_history": [],
                 }
                 signature = basket_signature(order)
-                if signature not in seen_baskets:
+                if not unique_baskets or signature not in seen_baskets:
                     seen_baskets.add(signature)
                     break
                 manifest["rejected_baskets"] += 1
             else:
                 raise ValueError("Cannot generate a novel basket within the retry budget")
-            payment_id = rng.choice(list(payments))
             total = sum(cents(item["price"]) for item in items)
-            order["payment_history"] = [
-                {
-                    "transaction_type": "payment",
-                    "amount": amount(total),
-                    "payment_method_id": payment_id,
-                }
-            ]
-            if status == "cancelled":
-                order["cancel_reason"] = rng.choice(["no longer needed", "ordered by mistake"])
+            for transaction in source_order["payment_history"]:
+                payment_id = method_map.get(transaction["payment_method_id"], substitute)
                 order["payment_history"].append(
                     {
-                        "transaction_type": "refund",
+                        "transaction_type": transaction["transaction_type"],
                         "amount": amount(total),
                         "payment_method_id": payment_id,
                     }
                 )
-            else:
                 if payments[payment_id]["source"] == "gift_card":
-                    net_gift_spend[payment_id] += total
-                if status in {"processed", "delivered"}:
-                    ids = [item["item_id"] for item in items]
-                    split = (
-                        rng.randint(1, len(ids) - 1)
-                        if len(ids) > 2 and rng.random() < 0.2
-                        else len(ids)
+                    net_gift_spend[payment_id] += total * (
+                        1 if transaction["transaction_type"] == "payment" else -1
                     )
-                    for shipment_items in (ids[:split], ids[split:]):
-                        if shipment_items:
-                            order["fulfillments"].append(
-                                {
-                                    "tracking_id": [identifiers.new("tracking")],
-                                    "item_ids": shipment_items,
-                                }
-                            )
+            if source_order.get("cancel_reason") is not None:
+                order["cancel_reason"] = source_order["cancel_reason"]
+            if source_order["fulfillments"]:
+                ids = [item["item_id"] for item in items]
+                split = (
+                    rng.randint(1, len(ids) - 1)
+                    if status in SHIPPED and len(ids) > 2 and rng.random() < split_shipment_rate
+                    else len(ids)
+                )
+                for shipment_items in (ids[:split], ids[split:]):
+                    if shipment_items:
+                        order["fulfillments"].append(
+                            {
+                                "tracking_id": [identifiers.new("tracking")],
+                                "item_ids": shipment_items,
+                            }
+                        )
             expanded["orders"][order["order_id"]] = order
             user["orders"].append(order["order_id"])
         for payment_id, payment in payments.items():
@@ -260,8 +396,6 @@ def generate_retail(original, user_keys, seed=0, *, payment_sources=None):
                 manifest["opening_gift_balances"][f"{key}/{payment_id}"] = amount(opening)
                 payment["balance"] = amount(opening - net_gift_spend[payment_id])
         expanded["users"][key] = user
-    if position != len(statuses):
-        raise ValueError("Source user-order counts do not match the source order table")
     manifest["validation"] = validate_generated(original, expanded, manifest)
     if manifest["validation"]["errors"]:
         raise ValueError(
@@ -278,9 +412,23 @@ def generate_retail(original, user_keys, seed=0, *, payment_sources=None):
         != quality["tracking"]["original"]["identifiers_shared_across_orders"]
     ):
         failures.append("New tracking collisions")
-    if quality["novel_basket_rate"] != 1 or quality["duplicate_basket_rate"] != 0:
+    if unique_baskets and (
+        quality["novel_basket_rate"] != 1 or quality["duplicate_basket_rate"] != 0
+    ):
         failures.append("Baskets are not new and unique")
-    if quality["status_total_variation_distance"] > 1e-12:
+    seed_status = Counter(o["status"] for o in reference["orders"].values())
+    added_status = Counter(
+        o["status"] for k, o in expanded["orders"].items() if k not in original["orders"]
+    )
+    status_tvd = (
+        sum(
+            abs(seed_status[s] / seed_status.total() - added_status[s] / added_status.total())
+            for s in seed_status.keys() | added_status.keys()
+        )
+        / 2
+    )
+    manifest["status_total_variation_distance_from_reference"] = status_tvd
+    if not manifest["partial_template_cycle_customers"] and status_tvd > 1e-12:
         failures.append("Status quota mismatch")
     if quality["product_total_variation_distance"] > 0.1:
         failures.append("Product mix shifted by more than 10% TVD")
@@ -300,10 +448,10 @@ def generate_retail(original, user_keys, seed=0, *, payment_sources=None):
         raise ValueError("Retail quality gates failed: " + ", ".join(failures))
     manifest["quality_gates"] = {
         "passed": True,
-        "novel_baskets_required": 1.0,
-        "duplicate_baskets_allowed": 0,
+        "novel_baskets_required": 1.0 if unique_baskets else None,
+        "duplicate_baskets_allowed": 0 if unique_baskets else None,
         "product_mix_max_tvd": 0.1,
-        "status_mix_tvd": 0,
+        "status_mix_tvd": None if manifest["partial_template_cycle_customers"] else 0,
         "preserve_all_originals": True,
         "email_domains_required": min(len(DOMAINS), len(user_keys)),
         "email_formats_required": min(len(FORMATS), len(user_keys)),
@@ -352,16 +500,35 @@ def validate_generated(original, expanded, manifest):
         errors["refund_routing"] += (
             order["status"] == "cancelled" and paid_by_method != refunded_by_method
         )
-        errors["cancelled_reason"] += order["status"] == "cancelled" and order.get(
-            "cancel_reason"
-        ) not in {"no longer needed", "ordered by mistake"}
-        shipped = [item for shipment in order["fulfillments"] for item in shipment["item_ids"]]
-        expected = (
-            [item["item_id"] for item in order["items"]]
-            if order["status"] in {"processed", "delivered"}
-            else []
+        # The seed records cancellations without a reason; a recorded reason must be valid.
+        errors["cancelled_reason"] += order.get("cancel_reason") not in (None, *CANCEL_REASONS) or (
+            order.get("cancel_reason") is not None and order["status"] != "cancelled"
         )
-        errors["shipment_coverage"] += Counter(shipped) != Counter(expected)
+        shipped = [item for shipment in order["fulfillments"] for item in shipment["item_ids"]]
+        complete = Counter(item["item_id"] for item in order["items"])
+        # Shipped orders cover every item once. Seed cancellations may retain their one
+        # complete fulfillment record; pending orders have none.
+        allowed = (
+            [complete]
+            if order["status"] in SHIPPED
+            else [Counter(), complete]
+            if order["status"] == "cancelled"
+            else [Counter()]
+        )
+        errors["shipment_coverage"] += Counter(shipped) not in allowed
+        errors["shipment_split"] += (
+            order["status"] == "cancelled" and len(order["fulfillments"]) > 1
+        )
+        user = expanded["users"].get(order["user_id"], {})
+        home = user.get("address", {})
+        address = order["address"]
+        errors["shipping_address"] += (
+            set(address) != set(home)
+            or any(
+                not str(address.get(k, "")).strip() for k in ("address1", "city", "state", "zip")
+            )
+            or address.get("country") != home.get("country")
+        )
         for item in order["items"]:
             variant = expanded["products"][item["product_id"]]["variants"][item["item_id"]]
             errors["catalog_mismatch"] += (

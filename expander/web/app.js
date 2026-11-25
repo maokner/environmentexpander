@@ -36,6 +36,7 @@ function generatorDescription(gen) {
     text: "AI-generated text",
     model: "joint AI generation",
     derived: "calculated from other fields",
+    bound: "set by a reviewed relationship",
   }[gen.kind];
 }
 function ruleDescription(r) {
@@ -199,6 +200,10 @@ function refreshReadiness() {
       (t) => t.name === entity.table,
     );
     if (entity.target_count <= table.count) continue;
+    if (table.columns.some((c) => !c.hidden && c.opaque)) {
+      blockers.push(`${entity.table} contains opaque binary data. Keep it at its original size.`);
+      continue;
+    }
     for (const [field, gen] of Object.entries(entity.generators)) {
       const col = table.columns.find((c) => c.name === field);
       if (gen.kind === "sample" && col?.non_null_count === 0)
@@ -270,18 +275,20 @@ function renderScale() {
     const table = environment.schema.tables.find(
         (t) => t.name === entity.table,
       ),
-      row = node("div", undefined, "scale-row");
+      row = node("div", undefined, "scale-row"),
+      opaque = table.columns.some((c) => c.opaque && !c.hidden);
     const title = node("div"),
       label = node("label", undefined, "table-toggle"),
       checkbox = node("input");
     checkbox.type = "checkbox";
     checkbox.checked = entity.target_count > table.count;
+    checkbox.disabled = opaque && !checkbox.checked;
     checkbox.setAttribute("aria-label", `Expand ${entity.table}`);
     label.append(checkbox, node("strong", entity.table));
     title.append(label);
     const note = node(
       "p",
-      table.foreign_keys.length ? "Relationships detected" : "",
+      opaque ? "Binary columns are preserved" : table.foreign_keys.length ? "Relationships detected" : "",
       "table-note",
     );
     if (note.textContent) title.append(note);
@@ -290,14 +297,14 @@ function renderScale() {
       input = node("input");
     input.type = "number";
     input.min = 0;
-    input.max = 100000 - table.count;
+    input.max = 100000;
     input.step = 1;
     input.value = entity.target_count - table.count;
-    input.disabled = !checkbox.checked;
+    input.disabled = !checkbox.checked || opaque;
     input.setAttribute("aria-label", `New rows for ${entity.table}`);
     checkbox.onchange = () => {
       entity.target_count = checkbox.checked
-        ? Math.min(100000, table.count + Math.max(1, table.count))
+        ? table.count + Math.min(100000, Math.max(1, table.count))
         : table.count;
       persist();
       renderScale();
@@ -445,6 +452,11 @@ function renderRecipe() {
     for (const [name, gen] of Object.entries(entity.generators)) {
       const row = node("div", undefined, "field-row");
       row.append(node("span", name, "field-name"));
+      if (gen.kind === "bound") {
+        row.append(node("span", "Set by a reviewed relationship"));
+        details.append(row);
+        continue;
+      }
       row.append(
         field(
           "Generator",
@@ -1047,13 +1059,13 @@ $("#edit-size").onclick = () => activate("scale");
 for (const button of document.querySelectorAll("[data-multiplier]"))
   button.onclick = () => {
     for (const entity of environment.recipe.entities) {
-      const count = environment.schema.tables.find(
+      const table = environment.schema.tables.find(
         (t) => t.name === entity.table,
-      ).count;
-      entity.target_count = Math.min(
-        100000,
-        count ? count * Number(button.dataset.multiplier) : 1,
-      );
+      ), count = table.count;
+      const added = count ? count * (Number(button.dataset.multiplier) - 1) : 1;
+      entity.target_count = table.columns.some((c) => c.opaque && !c.hidden)
+        ? count
+        : count + Math.min(100000, added);
     }
     persist();
     renderScale();
