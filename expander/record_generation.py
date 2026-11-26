@@ -270,16 +270,22 @@ def derived_value(gen, raw, column, label):
     return float(value.quantize(Decimal(1).scaleb(-gen.precision)))
 
 
-def conditional_value(gen, raw, rng):
-    """Weighted choice using the first case whose tested inputs all match."""
-    weights = next(
+def matching_case(gen, raw):
+    """Index of the first case whose tested inputs all match, or None for the default weights."""
+    return next(
         (
-            case.weights
-            for case in gen.cases
+            index
+            for index, case in enumerate(gen.cases)
             if all(same(raw[name], value) for name, value in case.when.items())
         ),
-        gen.weights,
+        None,
     )
+
+
+def conditional_value(gen, raw, rng):
+    """Weighted choice using the first case whose tested inputs all match."""
+    index = matching_case(gen, raw)
+    weights = gen.weights if index is None else gen.cases[index].weights
     return rng.choices(gen.values, weights=weights, k=1)[0]
 
 

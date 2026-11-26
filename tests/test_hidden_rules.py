@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from collections import Counter
 
 import pytest
 from pydantic import ValidationError
@@ -9,6 +10,7 @@ from expander.database import connect, inspect
 from expander.engine import audit_expansion, build
 from expander.examples import create_example
 from expander.hidden_rules import HiddenRule, audit_hidden_rules, words
+from expander.record_generation import matching_case
 from expander.spec import Entity, Generator, Recipe
 
 RULES = ("couples-get-upgrades", "signature-hotels-decline-non-members")
@@ -102,6 +104,39 @@ def test_hotel_build_plants_discoverable_hidden_rules(hotel):
             "SELECT count(*) FROM bookings WHERE status='declined' AND room_upgraded=1"
         ).fetchone()[0]
     assert declined == 0 and upgraded_declined == 0
+
+
+def test_matching_case_explains_every_generated_conditional_value(hotel):
+    _, recipe, out, _ = hotel
+    bookings = next(e for e in recipe.entities if e.table == "bookings")
+    status, upgraded = bookings.generators["status"], bookings.generators["room_upgraded"]
+    used = Counter()
+    with connect(out / "clean.sqlite", True) as db:
+        rows = db.execute("""SELECT b.status, b.room_upgraded, g.party_type, g.loyalty, h.tier
+            FROM bookings b JOIN guests g ON g.id = b.guest_id JOIN hotels h ON h.id = b.hotel_id
+            WHERE b.id > 16""").fetchall()
+    for row in rows:
+        raw = {
+            "hotel_tier": row["tier"],
+            "guest_loyalty": row["loyalty"],
+            "guest_party": row["party_type"],
+            "status": row["status"],
+        }
+        for name, gen in (("status", status), ("room_upgraded", upgraded)):
+            index = matching_case(gen, raw)
+            weights = gen.weights if index is None else gen.cases[index].weights
+            # Every stored value had a nonzero weight under the case the generator used.
+            assert weights[gen.values.index(row[name])] > 0
+            used[name, index] += 1
+    # Declined bookings match the first room_upgraded case before the couples case.
+    assert used["room_upgraded", 0] == sum(r["status"] == "declined" for r in rows)
+    assert set(used) == {
+        ("status", 0),
+        ("status", None),
+        ("room_upgraded", 0),
+        ("room_upgraded", 1),
+        ("room_upgraded", None),
+    }
 
 
 def test_unplanted_control_fails_the_hidden_rule_audit(hotel, tmp_path):
