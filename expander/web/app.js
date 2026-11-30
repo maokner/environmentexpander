@@ -7,7 +7,7 @@ let environment = null,
   busy = false,
   backendAvailable = false,
   backends = [],
-  defaultBackend = "grok",
+  defaultBackend = "gateway",
   currentStep = "upload";
 function selectedBackend() {
   return environment?.recipe.backend || defaultBackend;

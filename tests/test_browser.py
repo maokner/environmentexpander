@@ -120,8 +120,8 @@ def test_mobile_layout(page):
 
 def test_model_backend_selection_is_saved_with_recipe(page):
     load_demo_review(page)
-    expect(page.get_by_label("Model backend")).to_have_value("grok")
-    expect(page.locator("#recommend-button")).to_have_text("Suggest with Grok")
+    expect(page.get_by_label("Model backend")).to_have_value("gateway")
+    expect(page.locator("#recommend-button")).to_have_text("Suggest with DeepSeek (gateway)")
     page.get_by_label("Model backend").select_option("claude")
     expect(page.locator("#recommend-button")).to_have_text("Suggest with Claude Code")
     page.reload()
@@ -202,8 +202,8 @@ def test_ai_suggestions_preserve_chosen_scale_and_need_review(page):
     def report_mock_backend(route):
         response = route.fetch()
         info = response.json()
-        grok = next(backend for backend in info["backends"] if backend["name"] == "grok")
-        grok["available"] = True
+        gateway = next(backend for backend in info["backends"] if backend["name"] == "gateway")
+        gateway["available"] = True
         route.fulfill(response=response, json=info)
 
     page.route("**/api/templates", report_mock_backend)
@@ -232,7 +232,7 @@ def test_ai_suggestions_preserve_chosen_scale_and_need_review(page):
         "**/api/jobs/mock-ai",
         lambda route: route.fulfill(json={"status": "complete", "result": recipe}),
     )
-    page.get_by_role("button", name="Suggest with Grok").click()
+    page.get_by_role("button", name="Suggest with DeepSeek (gateway)").click()
     expect(page.locator("#notice")).to_contain_text("Suggestions ready")
     stored = page.evaluate("JSON.parse(localStorage.getItem('expander-draft-v1')).recipe")
     assert [e["target_count"] for e in stored["entities"]] == original

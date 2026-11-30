@@ -282,7 +282,7 @@ def evaluate(env, initial, final, actions):
     }
 
 
-def run_condition(checkout, destination, condition, backend="grok"):
+def run_condition(checkout, destination, condition, backend="gateway"):
     env = upstream(checkout)
     from tau_bench.envs.user import LLMUserSimulationEnv
     from tau_bench.types import Action
@@ -477,7 +477,7 @@ def main():
     parser.add_argument("--checkout", type=Path, default=Path("runs/tau-bench-upstream"))
     parser.add_argument("--output", type=Path, default=Path("runs/benchmark-retail-114"))
     parser.add_argument("--condition", choices=["original", "expanded"], default="expanded")
-    parser.add_argument("--backend", choices=["grok", "claude", "gateway"], default="grok")
+    parser.add_argument("--backend", choices=["grok", "claude", "gateway"], default="gateway")
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
     if args.mode == "prepare":

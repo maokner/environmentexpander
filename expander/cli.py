@@ -28,7 +28,7 @@ def main():
         default=[],
         help="Additional trusted Host header, e.g. your LAN IP or hostname",
     )
-    serve.add_argument("--backend", choices=["grok", "claude", "gateway"], default="grok")
+    serve.add_argument("--backend", choices=["grok", "claude", "gateway"], default="gateway")
     serve.add_argument("--port", type=int, default=8765)
     serve.add_argument("--root", type=Path, default=Path("runs/workbench"))
     serve.add_argument(
@@ -43,7 +43,7 @@ def main():
     imp.add_argument("--docs", type=Path)
     imp.add_argument("--tools", type=Path)
     rec = commands.add_parser("recommend", help="Recommend a recipe through the selected backend")
-    rec.add_argument("--backend", choices=["grok", "claude", "gateway"], default="grok")
+    rec.add_argument("--backend", choices=["grok", "claude", "gateway"], default="gateway")
     rec.add_argument("environment", type=Path)
     rec.add_argument("output", type=Path)
     rec.add_argument("--add-rows", type=int, help="Requested additions per table")
@@ -68,7 +68,7 @@ def main():
         "ptc-demo", help="Expand car-rental data and run six checked PTC tasks"
     )
     ptc.add_argument("destination", type=Path, help="New directory for demo artifacts")
-    ptc.add_argument("--backend", choices=["grok", "claude", "gateway"], default="grok")
+    ptc.add_argument("--backend", choices=["grok", "claude", "gateway"], default="gateway")
     ptc.add_argument(
         "--replay", type=Path, help="Replay programs from a saved model run without model calls"
     )

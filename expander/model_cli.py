@@ -132,7 +132,7 @@ def _call_cli(prompt, output_model, timeout, backend):
     return result, envelope
 
 
-def call(prompt, output_model, log_dir=None, timeout=180, backend="grok", cache_dir=None):
+def call(prompt, output_model, log_dir=None, timeout=180, backend="gateway", cache_dir=None):
     from .config import load_project_env
 
     load_project_env()

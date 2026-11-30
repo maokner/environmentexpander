@@ -77,6 +77,8 @@ def generate(prompt, output_model, timeout, *, max_tokens_override=None, tempera
         raise ValueError("EXPANDER_GATEWAY_MAX_TOKENS must be between 1 and 65536")
     if not key or not base_url or not model:
         raise ValueError("Set EXPANDER_GATEWAY_API_KEY and EXPANDER_GATEWAY_BASE_URL")
+    if not model.lower().startswith("deepseek"):
+        raise ValueError(f"Generation uses DeepSeek only; EXPANDER_GATEWAY_MODEL is {model!r}")
     url = urlsplit(base_url)
     if url.scheme != "https" or not url.hostname or url.username or url.password:
         raise ValueError("Gateway base URL must use HTTPS without embedded credentials")

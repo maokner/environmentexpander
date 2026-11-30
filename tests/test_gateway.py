@@ -11,7 +11,7 @@ from expander import gateway, model_cli
 def configured(monkeypatch):
     monkeypatch.setenv("EXPANDER_GATEWAY_BASE_URL", "https://gateway.example/v1")
     monkeypatch.setenv("EXPANDER_GATEWAY_API_KEY", "test-secret")
-    monkeypatch.setenv("EXPANDER_GATEWAY_MODEL", "test-model")
+    monkeypatch.setenv("EXPANDER_GATEWAY_MODEL", "deepseek-test")
 
 
 def response(content='{"values": ["valid"]}', finish="stop"):
@@ -28,7 +28,7 @@ def stub(monkeypatch, envelope):
             assert request.full_url == "https://gateway.example/v1/chat/completions"
             assert request.get_header("Authorization") == "Bearer test-secret"
             body = json.loads(request.data)
-            assert body["model"] == "test-model"
+            assert body["model"] == "deepseek-test"
             assert body["response_format"] == {"type": "json_object"}
             assert "schema" in body["messages"][0]["content"]
             assert timeout == 7
@@ -175,3 +175,32 @@ def test_gateway_logs_schema_invalid_output_and_usage_without_accepting(
     assert entry["rejected_output"] == {"values": [1]}
     assert entry["usage"]["completion_tokens"] == 5
     assert entry["validation_errors"][0]["loc"] == ["values", 0]
+
+
+@pytest.mark.parametrize("model", ["gpt-5", "claude-opus-5-5", "grok-4"])
+def test_gateway_refuses_non_deepseek_models_before_request(configured, monkeypatch, model):
+    monkeypatch.setenv("EXPANDER_GATEWAY_MODEL", model)
+    monkeypatch.setattr(gateway, "build_opener", lambda *args: pytest.fail("request was sent"))
+    with pytest.raises(ValueError, match="DeepSeek only"):
+        model_cli.call("prompt", model_cli.TextBatch, backend="gateway")
+
+
+def test_every_default_generation_backend_is_deepseek_gateway():
+    import inspect
+
+    from expander import benchmark, recipe, retail_ptc
+    from expander.ptc import demo
+    from expander.server import RecommendRequest, create_app
+    from expander.spec import Recipe
+
+    assert Recipe.model_fields["backend"].default == "gateway"
+    assert RecommendRequest().backend == "gateway"
+    for function in (
+        model_cli.call,
+        recipe.recommend,
+        create_app,
+        benchmark.run_condition,
+        retail_ptc.run,
+        demo.run,
+    ):
+        assert inspect.signature(function).parameters["backend"].default == "gateway"

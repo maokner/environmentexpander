@@ -1,6 +1,6 @@
 {
   "name": "Native telecom expansion (reviewed)",
-  "backend": "grok",
+  "backend": "gateway",
   "seed": 20261119,
   "batch_size": 15,
   "max_attempts": 20,

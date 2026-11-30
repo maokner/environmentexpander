@@ -395,7 +395,7 @@ class OwnedChildren(ReviewedRelationship):
 class Recipe(Model):
     version: Literal[1] = 1
     name: str = "Expansion recipe"
-    backend: Literal["grok", "claude", "gateway"] = "grok"
+    backend: Literal["grok", "claude", "gateway"] = "gateway"
     seed: int = 0
     batch_size: int = Field(default=15, ge=1, le=100)
     model_attempts: int = Field(default=3, ge=1, le=10)

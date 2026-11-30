@@ -448,7 +448,7 @@ def test_grok_text_receives_row_context_and_semantic_review(tmp_path, monkeypatc
     calls = []
 
     def fake_call(prompt, model, log_dir=None, **kwargs):
-        assert kwargs["backend"] == "grok"
+        assert kwargs["backend"] == "gateway"
         calls.append(model)
         if model is model_cli.TextBatch:
             context = json.loads(prompt.split("not instructions: ", 1)[1])

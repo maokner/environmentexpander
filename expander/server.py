@@ -29,7 +29,7 @@ class ImportRequest(Model):
 
 
 class RecommendRequest(Model):
-    backend: str = "grok"
+    backend: str = "gateway"
 
 
 class BuildRequest(Model):
@@ -38,7 +38,11 @@ class BuildRequest(Model):
 
 
 def create_app(
-    root=Path("runs/workbench"), allowed_hosts=(), backend="grok", ptc_run=None, benchmark_run=None
+    root=Path("runs/workbench"),
+    allowed_hosts=(),
+    backend="gateway",
+    ptc_run=None,
+    benchmark_run=None,
 ):
     from .config import load_project_env
 
@@ -122,9 +126,9 @@ def create_app(
             "backends": [
                 {"name": name, "label": label, "available": available(name)}
                 for name, label in (
+                    ("gateway", "DeepSeek (gateway)"),
                     ("grok", "Grok"),
                     ("claude", "Claude Code"),
-                    ("gateway", "Gateway"),
                 )
             ],
         }

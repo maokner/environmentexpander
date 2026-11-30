@@ -217,7 +217,7 @@ def prepare(root):
     return environment, summary
 
 
-def run(destination, backend="grok", scripted=False, replay=None):
+def run(destination, backend="gateway", scripted=False, replay=None):
     if scripted and replay:
         raise ValueError("Choose scripted mode or saved-model replay")
     saved = None

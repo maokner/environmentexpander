@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "Warehouse expansion",
-  "backend": "grok",
+  "backend": "gateway",
   "seed": 42,
   "batch_size": 15,
   "model_attempts": 3,

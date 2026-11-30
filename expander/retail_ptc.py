@@ -330,7 +330,7 @@ Never combine user messages with tool execution. Hidden evaluation data is not a
     )
 
 
-def run(root, mode, backend="grok"):
+def run(root, mode, backend="gateway"):
     if mode not in {"direct", "ptc"}:
         raise ValueError("Unknown action mode")
     root = Path(root).resolve()
@@ -437,7 +437,7 @@ def main():
     parser.add_argument("--source", type=Path, default=Path("runs/benchmark-retail-114-v3-diverse"))
     parser.add_argument("--output", type=Path)
     parser.add_argument("--mode", choices=["direct", "ptc"], default="ptc")
-    parser.add_argument("--backend", choices=["grok", "claude", "gateway"], default="grok")
+    parser.add_argument("--backend", choices=["grok", "claude", "gateway"], default="gateway")
     args = parser.parse_args()
     root = args.output or args.source / "ptc-comparison"
     result = (

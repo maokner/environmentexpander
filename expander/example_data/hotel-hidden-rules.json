@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "Hotel reservations with planted hidden rules",
-  "backend": "grok",
+  "backend": "gateway",
   "seed": 20261125,
   "batch_size": 100,
   "model_attempts": 3,

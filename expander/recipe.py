@@ -55,7 +55,9 @@ def starter(schema):
     return Recipe(entities=entities, rules=rules)
 
 
-def recommend(schema, docs="", tools=None, log_dir=None, backend="grok", targets=None, guidance=""):
+def recommend(
+    schema, docs="", tools=None, log_dir=None, backend="gateway", targets=None, guidance=""
+):
     targets = targets or {}
     tables = {t["name"]: t for t in schema["tables"]}
     if any(
