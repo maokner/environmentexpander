@@ -2,6 +2,7 @@
 
 import copy
 import json
+import math
 import random
 import re
 from collections import Counter
@@ -115,6 +116,13 @@ class Identifiers:
 
 
 SHIPPED = ("processed", "delivered")
+
+
+def sampling_tvd_bound(shares, samples, z=3):
+    """Total variation distance a sample of ``samples`` draws stays within, at z sigmas."""
+    return z * sum(math.sqrt(p * (1 - p) / samples) for p in shares) / 2
+
+
 CANCEL_REASONS = ("no longer needed", "ordered by mistake")
 
 
@@ -209,6 +217,134 @@ class Geography:
         }
 
 
+class PopulationGeography:
+    """Addresses for a population larger than the seed, from a reviewed vocabulary.
+
+    States keep the seed's mix, because each new customer's state comes from a sampled seed
+    customer. Within a state, ``seed_city_share`` of customers live in the seed's cities and
+    the rest in the state's other cities. Seed cities keep the seed's mix, and other
+    cities are weighted by population. ZIP codes join a city prefix
+    with two random digits as the seed's do, and street names follow the seed's suffix mix
+    with no street above ``max_street_share``. Seed cities keep the seed's ZIP prefixes.
+    """
+
+    def __init__(self, reference, vocabulary, shapes, max_street_share=0.01, seed_city_share=0.85):
+        self.shapes = shapes
+        homes = [u["address"] for u in reference["users"].values()]
+        addresses = homes + [o["address"] for o in reference["orders"].values()]
+        self.home_states = [a["state"] for a in homes]
+        self.country = mode((a["country"] for a in addresses), "USA")
+        self.cities = {}
+        for state, cities in vocabulary["states"].items():
+            for city, entry in cities.items():
+                self.cities.setdefault(state, {})[city] = (
+                    list(entry["zip_prefixes"]),
+                    entry["population"],
+                )
+        for a in addresses:
+            prefixes, _ = self.cities.setdefault(a["state"], {}).setdefault(a["city"], ([], 1))
+            if a["zip"][:3] not in prefixes:
+                prefixes.append(a["zip"][:3])
+        self.state_weights = Counter(a["state"] for a in addresses)
+        # Seed customers live in 20 large cities. Most new customers do too, in proportion
+        # to population, and the rest spread over the state's other cities.
+        seed_cities = Counter((a["state"], a["city"]) for a in homes)
+        self.city_weights = {}
+        for state, cities in self.cities.items():
+            # Seed cities keep the seed's mix; other cities are weighted by population.
+            weights = [
+                {c: seed_cities[(state, c)] for c in cities if (state, c) in seed_cities},
+                {c: cities[c][1] for c in cities if (state, c) not in seed_cities},
+            ]
+            shares = (seed_city_share, 1 - seed_city_share) if all(weights) else (1, 1)
+            for group, share in zip(weights, shares):
+                total = sum(group.values())
+                for c, weight in group.items():
+                    self.city_weights[(state, c)] = share * weight / total
+        self.streets = list(vocabulary["streets"])
+        seed_streets = [a["address1"].split(" ", 1)[1] for a in addresses if " " in a["address1"]]
+        self.street_weights = capped(
+            share_matched_weights(self.streets, seed_streets, street_suffix), max_street_share
+        )
+        self.suites = sorted({a["address2"] for a in addresses})
+
+    def place(self, state, rng, exclude_city=None):
+        cities = [c for c in self.cities.get(state, {}) if c != exclude_city]
+        if not cities:
+            return None
+        city = rng.choices(cities, [self.city_weights[(state, c)] for c in cities])[0]
+        return city, self.zip_code(state, city, rng)
+
+    def zip_code(self, state, city, rng):
+        return rng.choice(self.cities[state][city][0]) + f"{rng.randrange(100):02d}"
+
+    def street(self, rng):
+        return rng.choices(self.streets, self.street_weights)[0]
+
+    def address(self, state, city, zip_code, rng):
+        return {
+            "address1": f"{self.shapes.street_number(rng)} {self.street(rng)}",
+            "address2": self.shapes.renumber(rng.choice(self.suites), rng),
+            "city": city,
+            "country": self.country,
+            "state": state,
+            "zip": zip_code,
+        }
+
+    def home(self, rng):
+        state = rng.choice(self.home_states)
+        city, zip_code = self.place(state, rng)
+        return self.address(state, city, zip_code, rng)
+
+    def supports(self, home, shapes):
+        return "same_state_other_city" not in shapes or len(self.cities[home["state"]]) > 1
+
+    def alternate(self, home, shape, rng):
+        state, city = home["state"], home["city"]
+        if shape == "other_state":
+            states = [s for s in self.state_weights if s != state]
+            state = rng.choices(states, [self.state_weights[s] for s in states])[0]
+            city, zip_code = self.place(state, rng)
+        elif shape == "same_state_other_city":
+            city, zip_code = self.place(state, rng, exclude_city=city)
+        else:
+            zip_code = home["zip"]
+            while zip_code == home["zip"]:
+                zip_code = self.zip_code(state, city, rng)
+        return self.address(state, city, zip_code, rng)
+
+
+def street_suffix(street):
+    return street.rsplit(" ", 1)[-1] if " " in street else ""
+
+
+def share_matched_weights(values, seed_values, key):
+    """Weights that give sampled values the seed's distribution of ``key`` (add-half)."""
+    seed_keys = Counter(key(value) for value in seed_values)
+    vocabulary_keys = Counter(key(value) for value in values)
+    return [
+        (seed_keys[key(value)] + 0.5) / len(seed_values) / vocabulary_keys[key(value)]
+        for value in values
+    ]
+
+
+def capped(weights, share):
+    """Rescale weights so no single value exceeds ``share`` of the total."""
+    if share * len(weights) < 1:
+        raise ValueError("Too few values to cap each at the requested share")
+    total = sum(weights)
+    shares = [w / total for w in weights]
+    fixed = [False] * len(shares)
+    while True:
+        over = [not f and s > share for s, f in zip(shares, fixed)]
+        if not any(over):
+            return shares
+        fixed = [f or o for f, o in zip(fixed, over)]
+        free = sum(s for s, f in zip(shares, fixed) if not f)
+        scale = (1 - share * sum(fixed)) / free
+        shares = [share if f else s * scale for s, f in zip(shares, fixed)]
+
+
 def generate_retail(
     original,
     user_keys,
@@ -216,6 +352,7 @@ def generate_retail(
     *,
     payment_sources=None,
     name_vocabulary=None,
+    geography_vocabulary=None,
     unique_baskets=True,
     reference=None,
     split_shipment_rate=0.2,
@@ -279,7 +416,11 @@ def generate_retail(
                 raise ValueError(f"Unsupported template cancellation reason in {oid}")
     template_deck = Deck(templates, rng)
     home_deck = Deck([u["address"] for u in templates], rng)
-    geography = Geography(reference, seed_shapes)
+    geography = (
+        PopulationGeography(reference, geography_vocabulary, seed_shapes)
+        if style == "seed" and geography_vocabulary is not None
+        else Geography(reference, seed_shapes)
+    )
     first_names = sorted({u["name"]["first_name"] for u in profiles})
     last_names = sorted({u["name"]["last_name"] for u in profiles})
     if name_vocabulary is not None:
@@ -350,8 +491,14 @@ def generate_retail(
         "payment_sources": list(payment_sources) if payment_sources is not None else None,
         "reference_customers": len(templates),
         "reference_orders": len(reference["orders"]),
-        "complete_template_cycles": len(user_keys) // len(templates),
-        "partial_template_cycle_customers": len(user_keys) % len(templates),
+        "template_sampling": "with replacement" if style == "seed" else "shuffled full cycles",
+        "complete_template_cycles": 0 if style == "seed" else len(user_keys) // len(templates),
+        "partial_template_cycle_customers": 0
+        if style == "seed"
+        else len(user_keys) % len(templates),
+        "geography": "reviewed vocabulary"
+        if isinstance(geography, PopulationGeography)
+        else "seed tuples",
         "split_shipment_rate": split_shipment_rate,
         "style": style,
         "full_names_unique_across_seed_and_generated": style == "varied",
@@ -367,10 +514,19 @@ def generate_retail(
         "rejected_baskets": 0,
     }
     for index, key in enumerate(user_keys):
-        template = template_deck.draw()
+        # Seed style samples whole histories, so counts vary as a real sample's would;
+        # varied style cycles through them, so each full cycle matches seed counts exactly.
+        template = rng.choice(templates) if style == "seed" else template_deck.draw()
         plan = [reference["orders"][oid] for oid in template["orders"]]
         shapes = {address_shape(o["address"], template["address"]) for o in plan}
-        home = home_deck.draw(lambda address, needed=shapes: geography.supports(address, needed))
+        if isinstance(geography, PopulationGeography):
+            home = geography.home(rng)
+            while not geography.supports(home, shapes):
+                home = geography.home(rng)
+        else:
+            home = home_deck.draw(
+                lambda address, needed=shapes: geography.supports(address, needed)
+            )
         user = copy.deepcopy(template)
         user["orders"] = []
         if "user_id" in user:
@@ -524,6 +680,9 @@ def generate_retail(
                             )
                             peak_spend = max(peak_spend, spent)
                 opening = max(peak_spend, cents(payment["balance"]) + net_gift_spend[payment_id])
+                if style == "seed":
+                    # Seed gift card balances are whole dollars.
+                    opening += -(opening - net_gift_spend[payment_id]) % 100
                 manifest["opening_gift_balances"][f"{key}/{payment_id}"] = amount(opening)
                 payment["balance"] = amount(opening - net_gift_spend[payment_id])
         expanded["users"][key] = user
@@ -559,7 +718,15 @@ def generate_retail(
         / 2
     )
     manifest["status_total_variation_distance_from_reference"] = status_tvd
-    if not manifest["partial_template_cycle_customers"] and status_tvd > 1e-12:
+    # Sampled templates leave the status mix within sampling noise of the seed's, not
+    # exact. Customers are the sampled unit, so the bound uses the customer count.
+    status_bound = sampling_tvd_bound(
+        [c / seed_status.total() for c in seed_status.values()], len(user_keys)
+    )
+    if style == "seed":
+        if status_tvd > status_bound:
+            failures.append("Status mix drifted beyond sampling noise")
+    elif not manifest["partial_template_cycle_customers"] and status_tvd > 1e-12:
         failures.append("Status quota mismatch")
     if quality["product_total_variation_distance"] > 0.1:
         failures.append("Product mix shifted by more than 10% TVD")
@@ -588,7 +755,11 @@ def generate_retail(
         "novel_baskets_required": 1.0 if unique_baskets else None,
         "duplicate_baskets_allowed": 0 if unique_baskets else None,
         "product_mix_max_tvd": 0.1,
-        "status_mix_tvd": None if manifest["partial_template_cycle_customers"] else 0,
+        "status_mix_tvd": round(status_bound, 6)
+        if style == "seed"
+        else None
+        if manifest["partial_template_cycle_customers"]
+        else 0,
         "preserve_all_originals": True,
         "email_domains_required": min(len(DOMAINS), len(user_keys)) if style == "varied" else None,
         "email_formats_required": min(len(FORMATS), len(user_keys)) if style == "varied" else None,

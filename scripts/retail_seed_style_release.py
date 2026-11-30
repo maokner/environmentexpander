@@ -4,11 +4,12 @@ Run with the pinned tau2 worker interpreter, which also has this project install
 
     runs/tau2-venv/bin/python scripts/retail_seed_style_release.py
 
-Generation is code only, using the reviewed DeepSeek name vocabulary. The build must pass
-the seed-policy audit, all 13 behavior checks, an independent SQL recount and the native
-tau2 tools, as the November 19 release did. It must also pass a lexical two-sample test
-against the seed and, for the record, a blind DeepSeek judge. The November 18 release is
-scored with the same tests for comparison.
+Generation is code only, using the reviewed DeepSeek name and address vocabularies. The
+build must pass the seed-policy audit, all 13 behavior checks, an independent SQL recount
+and the native tau2 tools, as the November 19 release did. It must also pass a lexical
+two-sample test against the seed, population checks that look across all customers at
+once, and a blind DeepSeek judge. Earlier releases are scored with the same tests for
+comparison.
 """
 
 import argparse
@@ -24,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from expander.blind_judge import judge
-from expander.fidelity import retail_fidelity
+from expander.fidelity import retail_fidelity, retail_population
 from expander.retail_coverage import load_behaviors, retail_coverage
 from expander.retail_generation import generate_retail
 from expander.snapshots import publish
@@ -42,10 +43,13 @@ from scripts.retail_behavior_release import (
 
 RECIPE = ROOT / "recipes/retail-release.json"
 VOCABULARY = ROOT / "recipes/retail-name-vocabulary.json"
+GEOGRAPHY = ROOT / "recipes/retail-geography-vocabulary.json"
 CHECKOUT = ROOT / "runs/tau2-upstream"
 PREVIOUS = ROOT / "runs/retail-r2-20261118/retail/expanded.json"
 NOVEMBER_18 = ROOT / "runs/release-20261118/retail/expanded.json"
-OUT = ROOT / "runs/retail-r3-20261130"
+FIRST_NOVEMBER_30 = ROOT / "runs/retail-r3-20261130/retail/expanded.json"
+RELEASE = "retail-r4-20261130"
+OUT = ROOT / "runs" / RELEASE
 JUDGE_MAX_ACCURACY = 0.6
 
 
@@ -74,6 +78,8 @@ def main():
     generation = recipe["generation"]
     vocabulary = json.loads(VOCABULARY.read_text())
     assert vocabulary["reviewed"], "Review the DeepSeek name vocabulary before building"
+    geography = json.loads(GEOGRAPHY.read_text())
+    assert geography["reviewed"], "Review the DeepSeek address vocabulary before building"
     pristine = json.loads((CHECKOUT / "data/tau2/domains/retail/db.json").read_text())
     before = digest(pristine)
 
@@ -84,6 +90,7 @@ def main():
         args.seed,
         payment_sources=generation["payment_sources"],
         name_vocabulary={k: vocabulary[k] for k in ("first_names", "last_names")},
+        geography_vocabulary=geography,
         unique_baskets=generation["unique_baskets"],
         reference=pristine,
         split_shipment_rate=generation["split_shipment_rate"],
@@ -119,12 +126,24 @@ def main():
     )
 
     fidelity = retail_fidelity(pristine, cohort(pristine, expanded))
-    comparisons = {}
-    for name, path in (("november_18", NOVEMBER_18), ("november_19", PREVIOUS)):
+    population = retail_population(pristine, cohort(pristine, expanded))
+    comparisons, population_comparisons = {}, {}
+    for name, path in (
+        ("november_18", NOVEMBER_18),
+        ("november_19", PREVIOUS),
+        ("first_november_30", FIRST_NOVEMBER_30),
+    ):
         if path.exists():
-            comparisons[name] = retail_fidelity(
-                pristine, cohort(pristine, json.loads(path.read_text()))
-            )
+            earlier = cohort(pristine, json.loads(path.read_text()))
+            comparisons[name] = retail_fidelity(pristine, earlier)
+            population_comparisons[name] = retail_population(pristine, earlier)
+    print(
+        "population",
+        population["passed"],
+        {k: v["passed"] for k, v in population["checks"].items()},
+        {k: v["passed"] for k, v in population_comparisons.items()},
+        flush=True,
+    )
     print(
         "fidelity users",
         fidelity["users"]["auc"],
@@ -179,7 +198,7 @@ def main():
     ).strip()
     report = {
         "domain": "retail",
-        "release": "retail-r3-20261130",
+        "release": RELEASE,
         "style": "seed",
         "unique_baskets": generation["unique_baskets"],
         "audit_policy": "seed",
@@ -195,6 +214,11 @@ def main():
             "file": "recipes/retail-name-vocabulary.json",
             "sha256": sha256(VOCABULARY),
             "provenance": vocabulary["provenance"],
+        },
+        "geography_vocabulary": {
+            "file": "recipes/retail-geography-vocabulary.json",
+            "sha256": sha256(GEOGRAPHY),
+            "provenance": geography["provenance"],
         },
         "model_calls_during_generation": 0,
         "status": "candidate",
@@ -225,6 +249,8 @@ def main():
         "seed_format_mismatches": manifest["seed_format_mismatches"],
         "fidelity": fidelity,
         "fidelity_comparisons": comparisons,
+        "population": population,
+        "population_comparisons": population_comparisons,
         "blind_judge": blind,
         "native": native,
         "examples": examples(pristine, additions),
@@ -238,6 +264,7 @@ def main():
         "seed_formats": not any(manifest["seed_format_mismatches"].values()),
         "users_indistinguishable": fidelity["users"]["passed"],
         "orders_indistinguishable": fidelity["orders"]["passed"],
+        "population_realistic": population["passed"],
         "blind_judge": blind["this_release"]["mean_accuracy"] <= JUDGE_MAX_ACCURACY,
     }
     save(out / "gates.json", gates)

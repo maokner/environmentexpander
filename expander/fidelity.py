@@ -13,6 +13,8 @@ import random
 import re
 from collections import Counter, defaultdict
 
+from .retail_generation import street_suffix
+
 PASS_AUC = 0.6
 
 
@@ -121,7 +123,9 @@ def retail_user_features(user, orders):
         "email_local_shape": shape(local),
         "email_from_name": str(local.startswith(".".join(tokens))),
         "street_number_length": str(len(number)),
-        "street_name": address["address1"].split(" ", 1)[-1],
+        # Compare the street's form, as names are compared, not membership in the seed's
+        # 20 street names: a larger population needs more streets than a 500-customer seed.
+        "street_suffix": street_suffix(address["address1"].split(" ", 1)[-1]),
         "suite_shape": shape(address["address2"]),
         "state": address["state"],
         "zip_first_digit_by_state": address["state"] + ":" + address["zip"][:1],
@@ -207,4 +211,162 @@ def retail_fidelity(seed, generated, *, seed_value=0, permutations=20):
         "orders": two_sample(
             real_orders, generated_orders, seed=seed_value, permutations=permutations
         ),
+    }
+
+
+# Population checks. The classifier compares one record at a time, so it cannot see a
+# population that is a tiled copy of the seed or that piles customers onto a few streets.
+# Rates that depend on population size are measured on seed-sized random subsamples.
+POPULATION_LIMITS = {
+    "zip_sharing_max_difference": 0.08,
+    "basket_repeat_max_difference": 0.03,
+    "shared_address_max_rate": 0.001,
+    "top_street_max_share": 0.02,
+    "natural_variation_p_range": (0.001, 0.999),
+}
+
+
+def regularized_gamma_q(a, x):
+    """Upper regularized incomplete gamma Q(a, x), for chi-square p-values."""
+    if x <= 0:
+        return 1.0
+    log_prefix = -x + a * math.log(x) - math.lgamma(a)
+    if x < a + 1:
+        term = total = 1 / a
+        n = a
+        for _ in range(1000):
+            n += 1
+            term *= x / n
+            total += term
+            if abs(term) < abs(total) * 1e-15:
+                break
+        return max(0.0, 1 - total * math.exp(log_prefix))
+    b, c, d = x + 1 - a, 1 / 1e-300, 1 / (x + 1 - a)
+    h = d
+    for i in range(1, 1000):
+        an = -i * (i - a)
+        b += 2
+        d = an * d + b
+        d = 1e-300 if abs(d) < 1e-300 else d
+        c = b + an / c
+        c = 1e-300 if abs(c) < 1e-300 else c
+        d = 1 / d
+        delta = d * c
+        h *= delta
+        if abs(delta - 1) < 1e-15:
+            break
+    return math.exp(log_prefix) * h
+
+
+def chi_square_p(observed, seed_counts):
+    """Goodness of fit of observed counts to the seed's shares. A p-value near 1 means the
+    counts are closer to the seed's than a random sample's would be, as a tiled copy is."""
+    n, total = sum(observed.values()), sum(seed_counts.values())
+    if any(observed[k] for k in observed if not seed_counts.get(k)):
+        return 0.0
+    statistic = sum(
+        (observed.get(k, 0) - n * c / total) ** 2 / (n * c / total) for k, c in seed_counts.items()
+    )
+    return regularized_gamma_q((len(seed_counts) - 1) / 2, statistic / 2)
+
+
+def _shared_rate(values):
+    counts = Counter(values)
+    return sum(c for c in counts.values() if c > 1) / len(values)
+
+
+def _subsampled(rng, records, size, measure, rounds):
+    return sum(measure(rng.sample(records, size)) for _ in range(rounds)) / rounds
+
+
+def retail_population(seed, generated, *, seed_value=0, rounds=50):
+    """Population-level comparison of generated retail customers and orders with the seed."""
+    rng = random.Random(seed_value)
+    seed_users, users = list(seed["users"].values()), list(generated["users"].values())
+    seed_orders, orders = list(seed["orders"].values()), list(generated["orders"].values())
+
+    def zips(group):
+        return _shared_rate([u["address"]["zip"] for u in group])
+
+    def baskets(group):
+        return _shared_rate([tuple(sorted(i["item_id"] for i in o["items"])) for o in group])
+
+    def address(a):
+        return (a["address1"], a["address2"], a["city"], a["state"], a["zip"])
+
+    limits = POPULATION_LIMITS
+    low, high = limits["natural_variation_p_range"]
+    zip_seed, zip_generated = (
+        zips(seed_users),
+        _subsampled(rng, users, len(seed_users), zips, rounds),
+    )
+    basket_seed, basket_generated = (
+        baskets(seed_orders),
+        _subsampled(rng, orders, len(seed_orders), baskets, rounds),
+    )
+    homes = Counter(address(u["address"]) for u in seed_users + users)
+    shared = sum(homes[address(u["address"])] > 1 for u in users) / len(users)
+    streets = Counter(u["address"]["address1"].split(" ", 1)[-1] for u in users)
+    top_street, top_count = streets.most_common(1)[0]
+    variation = {
+        "orders_per_customer": chi_square_p(
+            Counter(len(u["orders"]) for u in users), Counter(len(u["orders"]) for u in seed_users)
+        ),
+        "order_status": chi_square_p(
+            Counter(o["status"] for o in orders), Counter(o["status"] for o in seed_orders)
+        ),
+    }
+    checks = {
+        "zip_sharing": {
+            "description": "Share of customers whose ZIP code another customer in a "
+            "seed-sized sample also has",
+            "seed": round(zip_seed, 4),
+            "generated_subsample_mean": round(zip_generated, 4),
+            "passed": abs(zip_generated - zip_seed) <= limits["zip_sharing_max_difference"],
+        },
+        "basket_repeats": {
+            "description": "Share of orders whose exact basket repeats another order in a "
+            "seed-sized sample",
+            "seed": round(basket_seed, 4),
+            "generated_subsample_mean": round(basket_generated, 4),
+            "passed": abs(basket_generated - basket_seed) <= limits["basket_repeat_max_difference"],
+        },
+        "shared_addresses": {
+            "description": "Generated customers whose full address another customer has",
+            "rate": round(shared, 6),
+            "passed": shared <= limits["shared_address_max_rate"],
+        },
+        "street_concentration": {
+            "description": "Largest share of generated customers on one street name",
+            "street": top_street,
+            "share": round(top_count / len(users), 4),
+            "seed_share": round(
+                Counter(u["address"]["address1"].split(" ", 1)[-1] for u in seed_users).most_common(
+                    1
+                )[0][1]
+                / len(seed_users),
+                4,
+            ),
+            "passed": top_count / len(users) <= limits["top_street_max_share"],
+        },
+        "natural_variation": {
+            "description": "Chi-square p-values of generated counts against seed shares; "
+            "near 1 means a tiled copy of the seed, near 0 a shifted mix",
+            "p_values": {k: round(v, 6) for k, v in variation.items()},
+            "passed": all(low <= v <= high for v in variation.values()),
+        },
+    }
+    scale = {
+        "customers": len(users),
+        "cities": len({(u["address"]["state"], u["address"]["city"]) for u in users}),
+        "zip_codes": len({u["address"]["zip"] for u in users}),
+        "street_names": len(streets),
+        "max_customers_per_zip": max(Counter(u["address"]["zip"] for u in users).values()),
+        "states": len({u["address"]["state"] for u in users}),
+    }
+    return {
+        "limits": {k: list(v) if isinstance(v, tuple) else v for k, v in limits.items()},
+        "checks": checks,
+        "scale": scale,
+        "passed": all(c["passed"] for c in checks.values()),
     }

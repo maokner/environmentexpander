@@ -15,7 +15,7 @@ import sqlite3
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-RUN = ROOT / "runs/retail-r3-20261130"
+RUN = ROOT / "runs/retail-r4-20261130"
 OUT = RUN / "upload"
 REPO_NAME = "environmentexpander-retail-20261130"
 PREVIOUS = "environmentexpander-20261118"
@@ -42,7 +42,14 @@ def sha256(path):
 def readme(acceptance, gates, report):
     fidelity, judge = acceptance["fidelity"], acceptance["blind_judge"]
     earlier = acceptance["fidelity_comparisons"].get("november_19", {})
+    population = acceptance["population"]
+    checks, scale = population["checks"], population["scale"]
+    earlier_population = acceptance["population_comparisons"].get("november_19", {})
     added = report["counts_added"]
+
+    def passed(result, name):
+        return "Passed" if result.get("checks", {}).get(name, {}).get("passed") else "Failed"
+
     return f"""---
 license: mit
 language:
@@ -69,13 +76,17 @@ It replaces the retail data in [{PREVIOUS}](https://huggingface.co/datasets/mokn
 - `retail/snapshot/` loads directly into the pinned tau² retail tools.
 - `retail/retail.sqlite` is a queryable projection; the `cohort` column marks seed and generated rows.
 - `retail/tools.json`, `retail/policy.md` and `retail/source-license.txt` come from the pinned tau² source.
-- `name-vocabulary.json` is the reviewed DeepSeek-drafted name list used for new customers.
+- `name-vocabulary.json` and `geography-vocabulary.json` are the reviewed DeepSeek-drafted
+  name, city and street lists used for new customers.
 - `acceptance.json` and `gates.json` are the release receipts.
 
 ## What changed from November 18
 
 New records copy the seed's own formats for user IDs, emails, street and suite numbers, and order, payment and tracking IDs.
 Names come from a reviewed list and follow the seed's name lengths.
+Addresses come from a reviewed list of {scale["street_names"]:,} street names and {scale["cities"]} cities in the seed's 13 states.
+Most customers live in the seed's 20 cities, as seed customers do, and ZIP codes join each city's prefix with two random digits, as the seed's do.
+Customer histories are sampled from the seed, so counts vary as a real sample's would instead of repeating the seed's exactly.
 Baskets draw from the whole catalog, including variants the catalog now marks unavailable, as about a third of seed order items are.
 
 ## Checks
@@ -85,17 +96,21 @@ Baskets draw from the whole catalog, including variants the catalog now marks un
 | Classifier AUC, users | {earlier.get("users", {}).get("auc", "")} | {fidelity["users"]["auc"]} |
 | Classifier AUC, orders | {earlier.get("orders", {}).get("auc", "")} | {fidelity["orders"]["auc"]} |
 | Blind DeepSeek judge accuracy | {judge.get("november_19", {}).get("mean_accuracy", "")} | {judge["this_release"]["mean_accuracy"]} |
+| ZIP codes shared within a seed-sized sample (seed {checks["zip_sharing"]["seed"]}) | {earlier_population.get("checks", {}).get("zip_sharing", {}).get("generated_subsample_mean", "")} | {checks["zip_sharing"]["generated_subsample_mean"]} |
+| Largest share of customers on one street name | {earlier_population.get("checks", {}).get("street_concentration", {}).get("share", "")} | {checks["street_concentration"]["share"]} |
+| Counts vary like a sample, not a tiled copy | {passed(earlier_population, "natural_variation")} | {passed(population, "natural_variation")} |
 
 The classifier is a count-based naive Bayes over lexical features, scored on held-out records; 0.5 means it cannot tell generated from real records.
 The judge sees eight real and eight generated customers per round and must name half; 0.5 is a coin flip.
+The population checks look across all customers at once, which the classifier and judge cannot.
 All release gates passed: {", ".join(k for k, v in gates.items() if v)}.
 The pinned tau² tools read every generated order and customer, and cancellation refunds and address changes were checked.
 
 ## Limits
 
-The checks compare single records with the seed, which is itself synthetic.
-Geography comes from the seed's 20 cities and 20 street names, so customers are far denser per zip code than in the seed.
-Exact repeated baskets are more common than in the seed because the catalog is unchanged.
+The checks compare records with the seed, which is itself synthetic, and keep its quirks, such as cancelled orders that keep a tracking number.
+States follow the seed's 13; customers outside them would be easy to spot against the seed.
+The catalog is unchanged, so in the full population exact repeated baskets are more common than in the seed, though a seed-sized sample matches the seed's rate.
 No hidden rules are planted in this release.
 Solver difficulty and training quality have not been evaluated.
 """
@@ -110,6 +125,9 @@ def package():
         shutil.copyfile(target / name, OUT / "retail" / name)
     shutil.copytree(target / "snapshot", OUT / "retail/snapshot")
     shutil.copyfile(ROOT / "recipes/retail-name-vocabulary.json", OUT / "name-vocabulary.json")
+    shutil.copyfile(
+        ROOT / "recipes/retail-geography-vocabulary.json", OUT / "geography-vocabulary.json"
+    )
     for name in ("acceptance.json", "gates.json"):
         shutil.copyfile(RUN / name, OUT / name)
     acceptance = json.loads((RUN / "acceptance.json").read_text())
