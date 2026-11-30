@@ -31,8 +31,8 @@ Put optional settings and implementation details behind clear secondary controls
 
 ```sh
 .venv/bin/python -m pytest -q
-.venv/bin/ruff check expander tests
-.venv/bin/ruff format --check expander tests
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
 ```
 
 ## Writing

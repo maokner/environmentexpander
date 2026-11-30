@@ -17,10 +17,6 @@ __pycache__/
 /demos/
 /deploy/*demo*
 /tests/test_pipeline_demo.py
-/tests/test_research_demo.py
-/training/demo.py
-/training/tests/
-/expander/web/presentation.html
 /docs/hans-review-*.md
 /docs/wednesday-rl-plan.md
 /docs/ptc-demo.md
@@ -34,10 +30,3 @@ __pycache__/
 !.env.example
 build/
 dist/
-
-# Superseded original tau-bench scaffolding retained locally only.
-/training/retail_adapter.py
-/training/contract.py
-/training/sandbox.py
-/training/configs/pilot.json
-/docs/training/

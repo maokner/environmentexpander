@@ -26,6 +26,13 @@ See [the November 25 hidden rules notes](docs/hidden-rules-2026-11-25.md).
 On November 25 the public homepage gained the hidden rules results, and a read-only explorer at `/explorer/` now pages through six generated datasets with row links, live checks and the live hidden-rule audit.
 On November 26 a `/walkthrough/` page began following that hotel build from seed and recipe through generation traces, rule planting, the audit and handoff, with a live rebuild.
 
+On November 30 the local checkout was cleaned up after the cleanup was verified on a separate worktree.
+Unreferenced run outputs and the superseded November 13 walkthrough moved to a quarantine folder outside the repository.
+CI is green again after a lint fix in the discovery fixture builder, and the benchmark page no longer overflows at phone width.
+The verification commands now lint the whole repository, as CI does.
+
+On November 25 Xuzhong described three layers of hidden information: task context, system rules and tool errors.
+Our planted rules are the data half of the system layer, and the agreed merge is to make tools return outcomes driven by those hidden fields.
 The next step is to hand the hotel ground truth to Xuzhong's task pipeline and plant hidden rules in the tau² retail release.
 After that, make rule recommendation produce valid recipes without review, starting with the capacity template and fee sets that the model most often got wrong.
 Then use the expanded snapshots with the task-generation pipeline and measure task coverage and solvability.
