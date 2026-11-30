@@ -119,7 +119,17 @@ def publish(source, destination, checkout):
         unique_baskets=report.get("unique_baskets", True),
         policy=report.get("audit_policy", "pilot"),
     )
-    quality = customer_quality(original, additions)
+    if report.get("style") == "seed":
+        # Seed-style identities follow the seed's formats, which the varied-identity policy
+        # rejects (the seed itself uses one placeholder domain and repeats full names).
+        from .retail_generation import seed_format_mismatches
+
+        if domain != "retail":
+            raise ValueError("Seed-style identities are only defined for retail")
+        mismatches = seed_format_mismatches(original, expanded, original)
+        quality = {"passed": not any(mismatches.values()), "seed_format_mismatches": mismatches}
+    else:
+        quality = customer_quality(original, additions)
     if not result["passed"] or not quality["passed"]:
         raise ValueError("Snapshot failed independent structural/customer validation")
     actual_tools = [tool.openai_schema for tool in toolkit(checked).get_tools().values()]

@@ -3,6 +3,7 @@
 import copy
 import json
 import random
+import re
 from collections import Counter
 from decimal import Decimal
 
@@ -19,8 +20,59 @@ def amount(value):
     return float(Decimal(value) / 100)
 
 
+def mode(values, default):
+    counts = Counter(values)
+    return counts.most_common(1)[0][0] if counts else default
+
+
+def random_digits(rng, length):
+    return str(rng.randint(10 ** (length - 1), 10**length - 1))
+
+
+class SeedShapes:
+    """Identifier and number formats measured on the seed, so new values look the same."""
+
+    def __init__(self, reference):
+        orders = list(reference["orders"])
+        payments = [p for u in reference["users"].values() for p in u["payment_methods"]]
+        tracking = [
+            t
+            for o in reference["orders"].values()
+            for f in o["fulfillments"]
+            for t in f["tracking_id"]
+        ]
+        users = list(reference["users"].values())
+        addresses = [u["address"] for u in users] + [
+            o["address"] for o in reference["orders"].values()
+        ]
+        self.order_prefix = mode((re.match(r"\D*", o).group() for o in orders), "#W")
+        self.order_digits = mode((len(re.sub(r"\D", "", o)) for o in orders), 7)
+        self.payment_digits = mode((len(p.rsplit("_", 1)[-1]) for p in payments), 7)
+        self.tracking_digits = mode((len(t) for t in tracking), 12)
+        self.street_number_lengths = [
+            len(a["address1"].split(" ", 1)[0])
+            for a in addresses
+            if a["address1"].split(" ", 1)[0].isdigit()
+        ] or [3]
+        self.user_id_digits = mode(
+            (len(k.rsplit("_", 1)[-1]) for k in reference["users"] if "_" in k), 4
+        )
+        emails = [u["email"] for u in users]
+        self.email_domain = mode((e.rpartition("@")[2] for e in emails), "example.com")
+        self.email_digits = mode(
+            (len(m.group()) for e in emails if (m := re.search(r"\d+(?=@)", e))), 4
+        )
+
+    def street_number(self, rng):
+        return random_digits(rng, rng.choice(self.street_number_lengths))
+
+    def renumber(self, text, rng):
+        """Replace each run of digits with random digits of the same length."""
+        return re.sub(r"\d+", lambda m: random_digits(rng, len(m.group())), text)
+
+
 class Identifiers:
-    def __init__(self, original):
+    def __init__(self, original, shapes=None, rng=None):
         self.used = set(original["orders"]) | set(original["users"])
         for user in original["users"].values():
             self.used.update(user["payment_methods"])
@@ -28,8 +80,11 @@ class Identifiers:
             for shipment in order["fulfillments"]:
                 self.used.update(shipment["tracking_id"])
         self.counter = Counter()
+        self.shapes, self.rng = shapes, rng
 
     def new(self, kind):
+        if self.shapes is not None:
+            return self.new_like_seed(kind)
         while True:
             self.counter[kind] += 1
             number = self.counter[kind]
@@ -39,6 +94,20 @@ class Identifiers:
                 else str(900_000_000_000 + number)
                 if kind == "tracking"
                 else f"{kind}_{20_000_000 + number}"
+            )
+            if key not in self.used:
+                self.used.add(key)
+                return key
+
+    def new_like_seed(self, kind):
+        shapes, rng = self.shapes, self.rng
+        while True:
+            key = (
+                shapes.order_prefix + random_digits(rng, shapes.order_digits)
+                if kind == "order"
+                else random_digits(rng, shapes.tracking_digits)
+                if kind == "tracking"
+                else f"{kind}_{random_digits(rng, shapes.payment_digits)}"
             )
             if key not in self.used:
                 self.used.add(key)
@@ -81,7 +150,8 @@ class Deck:
 class Geography:
     """Alternate shipping addresses reuse seed geographic tuples with new street numbers."""
 
-    def __init__(self, reference):
+    def __init__(self, reference, shapes=None):
+        self.shapes = shapes
         addresses = [u["address"] for u in reference["users"].values()] + [
             o["address"] for o in reference["orders"].values()
         ]
@@ -118,6 +188,17 @@ class Geography:
 
     def alternate(self, home, shape, rng):
         country, state, city, zip_code = rng.choice(self.candidates(home, shape))
+        if self.shapes is not None:
+            return {
+                "address1": f"{self.shapes.street_number(rng)} {rng.choice(self.streets)}",
+                "address2": self.shapes.renumber(rng.choice(self.suites), rng)
+                if self.suites
+                else "",
+                "city": city,
+                "country": country,
+                "state": state,
+                "zip": zip_code,
+            }
         return {
             "address1": f"{rng.randint(1, 9999)} {rng.choice(self.streets or ['Main Street'])}",
             "address2": rng.choice(self.suites) if self.suites else "",
@@ -138,6 +219,7 @@ def generate_retail(
     unique_baskets=True,
     reference=None,
     split_shipment_rate=0.2,
+    style="varied",
 ):
     """Add customers modeled on whole seed customer histories, preserving every record.
 
@@ -148,7 +230,18 @@ def generate_retail(
     payment method, transaction pattern, fulfillment presence and shipping-address shape.
     Baskets, names, emails, addresses and identifiers are new. Templates are drawn in
     shuffled full cycles, so every complete cycle reproduces seed frequencies exactly.
+
+    ``style="varied"`` gives every customer a distinct full name and a balanced mix of
+    email providers and formats, and baskets use available variants only. ``style="seed"``
+    makes records look like the seed's: user IDs, emails, order, payment and tracking IDs,
+    and street and suite numbers follow the formats measured on the seed; full names may
+    repeat and name lengths follow the seed's; and baskets draw from every catalog variant,
+    as seed orders do, including variants now marked unavailable.
+    Name, ZIP code combinations stay unique so the tau2 lookup tool stays unambiguous.
+    In seed mode ``user_keys`` only sets how many customers to add.
     """
+    if style not in ("varied", "seed"):
+        raise ValueError("style must be varied or seed")
     reference = original if reference is None else reference
     if not user_keys:
         raise ValueError("Request at least one generated customer")
@@ -157,7 +250,8 @@ def generate_retail(
     if not 0 <= split_shipment_rate <= 1:
         raise ValueError("Split shipment rate must be between zero and one")
     rng = random.Random(seed)
-    identifiers = Identifiers(original)
+    seed_shapes = SeedShapes(reference) if style == "seed" else None
+    identifiers = Identifiers(original, seed_shapes, rng)
     expanded = copy.deepcopy(original)
     profiles = list(original["users"].values())
     templates = list(reference["users"].values())
@@ -185,7 +279,7 @@ def generate_retail(
                 raise ValueError(f"Unsupported template cancellation reason in {oid}")
     template_deck = Deck(templates, rng)
     home_deck = Deck([u["address"] for u in templates], rng)
-    geography = Geography(reference)
+    geography = Geography(reference, seed_shapes)
     first_names = sorted({u["name"]["first_name"] for u in profiles})
     last_names = sorted({u["name"]["last_name"] for u in profiles})
     if name_vocabulary is not None:
@@ -194,10 +288,20 @@ def generate_retail(
         if not first_names or not last_names:
             raise ValueError("Explicit name vocabulary must contain first and last names")
     used_names = {(token(u["name"]["first_name"]), token(u["name"]["last_name"])) for u in profiles}
+    name_weights = (
+        {
+            field: length_matched_weights(
+                names, [u["name"][field] for u in reference["users"].values()]
+            )
+            for field, names in (("first_name", first_names), ("last_name", last_names))
+        }
+        if style == "seed"
+        else None
+    )
     capacity = len({token(name) for name in first_names}) * len(
         {token(name) for name in last_names}
     ) - len(used_names)
-    if capacity < len(user_keys):
+    if style == "varied" and capacity < len(user_keys):
         raise ValueError(
             "Seed name vocabulary cannot supply enough novel full names; use model generation"
         )
@@ -213,16 +317,17 @@ def generate_retail(
         (u["name"]["first_name"], u["name"]["last_name"], u["address"]["zip"]) for u in profiles
     }
     emails = {u["email"].casefold() for u in profiles}
-    # Balanced coverage is a presentation corpus choice, not a population estimate.
-    domains = [DOMAINS[i % len(DOMAINS)] for i in range(len(user_keys))]
-    formats = [FORMATS[i % len(FORMATS)] for i in range(len(user_keys))]
-    rng.shuffle(domains)
-    rng.shuffle(formats)
+    if style == "varied":
+        # Balanced coverage is a presentation corpus choice, not a population estimate.
+        domains = [DOMAINS[i % len(DOMAINS)] for i in range(len(user_keys))]
+        formats = [FORMATS[i % len(FORMATS)] for i in range(len(user_keys))]
+        rng.shuffle(domains)
+        rng.shuffle(formats)
     product_weights = Counter(
         item["product_id"] for order in reference["orders"].values() for item in order["items"]
     )
     variants = {
-        key: [v for v in product["variants"].values() if v["available"]]
+        key: [v for v in product["variants"].values() if v["available"] or style == "seed"]
         for key, product in original["products"].items()
     }
     product_ids = [key for key in product_weights if variants.get(key)]
@@ -248,7 +353,8 @@ def generate_retail(
         "complete_template_cycles": len(user_keys) // len(templates),
         "partial_template_cycle_customers": len(user_keys) % len(templates),
         "split_shipment_rate": split_shipment_rate,
-        "full_names_unique_across_seed_and_generated": True,
+        "style": style,
+        "full_names_unique_across_seed_and_generated": style == "varied",
         "seed": seed,
         "method": "Whole seed customer histories as templates: payment-method structure, and per order the status, basket size, payment method, transaction pattern, fulfillment presence and shipping-address shape. New catalog baskets, names, emails, street addresses and identifiers. Alternate shipping addresses reuse seed geographic tuples. Processed and delivered orders with three or more items split into two shipments at the declared rate.",
         "identity_policy": {
@@ -270,21 +376,46 @@ def generate_retail(
         if "user_id" in user:
             user["user_id"] = key
         for _ in range(1000):
-            name = {"first_name": rng.choice(first_names), "last_name": rng.choice(last_names)}
+            if name_weights is None:
+                name = {"first_name": rng.choice(first_names), "last_name": rng.choice(last_names)}
+            else:
+                name = {
+                    "first_name": rng.choices(first_names, name_weights["first_name"])[0],
+                    "last_name": rng.choices(last_names, name_weights["last_name"])[0],
+                }
             address = copy.deepcopy(home)
-            identity = (name["first_name"], name["last_name"], address["zip"])
+            identity_key = (name["first_name"], name["last_name"], address["zip"])
             full_name = (token(name["first_name"]), token(name["last_name"]))
-            if identity not in identities and full_name not in used_names:
-                identities.add(identity)
+            if identity_key not in identities and (style == "seed" or full_name not in used_names):
+                identities.add(identity_key)
                 used_names.add(full_name)
                 break
         else:
-            raise ValueError("Cannot allocate an unambiguous customer identity")
+            raise ValueError("Cannot allocate an unambiguous customer style")
         street = address["address1"].split(" ", 1)
-        if len(street) == 2:
-            address["address1"] = f"{rng.randint(1, 9999)} {street[1]}"
-        user.update(name=name, address=address)
-        user["email"] = varied_email(name, domains[index], formats[index], emails, rng)
+        if style == "seed":
+            if len(street) == 2:
+                address["address1"] = f"{seed_shapes.street_number(rng)} {street[1]}"
+            address["address2"] = seed_shapes.renumber(address["address2"], rng)
+            first, last = token(name["first_name"]), token(name["last_name"])
+            while True:
+                key = f"{first}_{last}_{random_digits(rng, seed_shapes.user_id_digits)}"
+                if key not in identifiers.used:
+                    identifiers.used.add(key)
+                    break
+            if "user_id" in user:
+                user["user_id"] = key
+            while True:
+                email = f"{first}.{last}{random_digits(rng, seed_shapes.email_digits)}@{seed_shapes.email_domain}"
+                if email.casefold() not in emails:
+                    emails.add(email.casefold())
+                    break
+            user.update(name=name, address=address, email=email)
+        else:
+            if len(street) == 2:
+                address["address1"] = f"{rng.randint(1, 9999)} {street[1]}"
+            user.update(name=name, address=address)
+            user["email"] = varied_email(name, domains[index], formats[index], emails, rng)
         payments, method_map = {}, {}
         for old_id, payment in template["payment_methods"].items():
             if payment_sources is not None and payment["source"] not in payment_sources:
@@ -432,12 +563,18 @@ def generate_retail(
         failures.append("Status quota mismatch")
     if quality["product_total_variation_distance"] > 0.1:
         failures.append("Product mix shifted by more than 10% TVD")
-    identity = quality["customer_diversity"]["generated"]
-    if identity["email_domain_count"] < min(len(DOMAINS), len(user_keys)):
-        failures.append("Email domain coverage incomplete")
-    if identity["email_format_count"] < min(len(FORMATS), len(user_keys)):
-        failures.append("Email format coverage incomplete")
-    if identity["invalid_emails"] or identity["duplicate_emails"]:
+    diversity = quality["customer_diversity"]["generated"]
+    if style == "varied":
+        if diversity["email_domain_count"] < min(len(DOMAINS), len(user_keys)):
+            failures.append("Email domain coverage incomplete")
+        if diversity["email_format_count"] < min(len(FORMATS), len(user_keys)):
+            failures.append("Email format coverage incomplete")
+    else:
+        mismatched = seed_format_mismatches(reference, expanded, original)
+        manifest["seed_format_mismatches"] = mismatched
+        if any(mismatched.values()):
+            failures.append("Generated identifiers do not match the seed formats")
+    if diversity["invalid_emails"] or diversity["duplicate_emails"]:
         failures.append("Invalid or repeated generated emails")
     if (
         quality["duplicate_email_values"]["expanded"]
@@ -453,8 +590,9 @@ def generate_retail(
         "product_mix_max_tvd": 0.1,
         "status_mix_tvd": None if manifest["partial_template_cycle_customers"] else 0,
         "preserve_all_originals": True,
-        "email_domains_required": min(len(DOMAINS), len(user_keys)),
-        "email_formats_required": min(len(FORMATS), len(user_keys)),
+        "email_domains_required": min(len(DOMAINS), len(user_keys)) if style == "varied" else None,
+        "email_formats_required": min(len(FORMATS), len(user_keys)) if style == "varied" else None,
+        "seed_formats_required": style == "seed",
         "no_new_email_collisions": True,
     }
     return expanded, manifest
@@ -534,7 +672,7 @@ def validate_generated(original, expanded, manifest):
             errors["catalog_mismatch"] += (
                 item["options"] != variant["options"]
                 or cents(item["price"]) != cents(variant["price"])
-                or not variant["available"]
+                or (not variant["available"] and manifest.get("style") != "seed")
                 or item["name"] != expanded["products"][item["product_id"]]["name"]
             )
     for key, user in expanded["users"].items():
@@ -568,3 +706,43 @@ def validate_generated(original, expanded, manifest):
         "generated_orders_checked": len(orders),
         "errors": {key: value for key, value in errors.items() if value},
     }
+
+
+def length_matched_weights(names, seed_names):
+    """Weights that give sampled names the seed's length distribution (add-half smoothing)."""
+    seed_lengths = Counter(len(name) for name in seed_names)
+    vocabulary_lengths = Counter(len(name) for name in names)
+    return [
+        (seed_lengths[len(name)] + 0.5) / len(seed_names) / vocabulary_lengths[len(name)]
+        for name in names
+    ]
+
+
+def shape(value):
+    """Lexical shape: digits become 9, letter runs become a."""
+    return re.sub(r"[A-Za-z]+", "a", re.sub(r"\d", "9", value))
+
+
+def seed_format_mismatches(reference, expanded, original):
+    """Count generated identifiers whose lexical shape never occurs in the seed."""
+
+    def shapes(data, keep):
+        users = [u for k, u in data["users"].items() if keep(k)]
+        orders = [o for k, o in data["orders"].items() if keep(o["user_id"])]
+        return {
+            "user_ids": {shape(u["user_id"]) for u in users},
+            "emails": {shape(u["email"]) for u in users},
+            "order_ids": {shape(o["order_id"]) for o in orders},
+            "payment_ids": {shape(p) for u in users for p in u["payment_methods"]},
+            "tracking_ids": {
+                shape(t) for o in orders for f in o["fulfillments"] for t in f["tracking_id"]
+            },
+            "street_numbers": {shape(u["address"]["address1"].split(" ", 1)[0]) for u in users}
+            | {shape(o["address"]["address1"].split(" ", 1)[0]) for o in orders},
+            "suites": {shape(u["address"]["address2"]) for u in users}
+            | {shape(o["address"]["address2"]) for o in orders},
+        }
+
+    seed = shapes(reference, lambda key: True)
+    generated = shapes(expanded, lambda key: key not in original["users"])
+    return {field: sorted(generated[field] - seed[field]) for field in seed}
