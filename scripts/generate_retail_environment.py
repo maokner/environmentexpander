@@ -1,6 +1,7 @@
 """Generate a fresh programmatic retail cohort and publish an executable snapshot.
 
-This uses seed vocabulary and catalog recombination, with no model calls.
+Customers get real-world identities from the reviewed vocabularies, and orders recombine
+the seed's histories and catalog, with no model calls.
 """
 
 import argparse
@@ -9,8 +10,8 @@ import json
 import subprocess
 from pathlib import Path
 
-from expander.customer_identity import customer_quality
-from expander.retail_generation import generate_retail
+from expander.fidelity import retail_identities
+from expander.retail_generation import generate_retail, reviewed_vocabulary
 from expander.snapshots import publish, verify_checkout
 from expander.tau_expansion import audit, components, digest, save
 
@@ -26,7 +27,12 @@ def generate(checkout, output, seed):
     model, tools = components("retail", checkout)
     keys = [f"native_{seed}_{i:04d}" for i in range(len(original["users"]))]
     expanded, generation = generate_retail(
-        original, keys, seed, payment_sources=("credit_card", "paypal")
+        original,
+        keys,
+        seed,
+        payment_sources=("credit_card", "paypal"),
+        reference=original,
+        style="seed",
     )
     model.model_validate(expanded)
     additions = {
@@ -34,8 +40,8 @@ def generate(checkout, output, seed):
         for table, rows in expanded.items()
     }
     validation, quality = (
-        audit(original, additions, "retail"),
-        customer_quality(original, additions),
+        audit(original, additions, "retail", unique_baskets=False, policy="seed"),
+        retail_identities(original, additions, reviewed_vocabulary("identity")),
     )
     if not validation["passed"] or not quality["passed"]:
         raise ValueError("New cohort failed upstream financial/reference/customer checks")
@@ -61,6 +67,10 @@ def generate(checkout, output, seed):
         "domain": "retail",
         "generator_backend": "programmatic",
         "generator_version": generation["version"],
+        "style": "seed",
+        "unique_baskets": False,
+        "audit_policy": "seed",
+        "generation": {"identities": generation["identities"]},
         "generator_source_hashes": {
             name: hashlib.sha256(
                 Path(__file__).resolve().parents[1].joinpath("expander", name).read_bytes()
@@ -84,7 +94,7 @@ def generate(checkout, output, seed):
         "customer_quality": quality,
         "status": "candidate",
         "training_ready": False,
-        "method": "Catalog recombination with seed vocabulary, novel full names/baskets, source geographic tuples and generated histories. No model calls.",
+        "method": "Sampled seed customer histories with catalog baskets, and real-world identities and addresses from the reviewed vocabularies. No model calls.",
     }
     save(generated / "report.json", report)
     publish(generated, output / "snapshot", checkout)

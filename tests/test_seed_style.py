@@ -45,6 +45,8 @@ def build(seed):
         7,
         name_vocabulary={k: VOCABULARY[k] for k in ("first_names", "last_names")},
         geography_vocabulary=GEOGRAPHY,
+        # The November 30 placeholder identities, kept reproducible on request.
+        identity_vocabulary=False,
         unique_baskets=False,
         reference=seed,
         style="seed",
@@ -333,3 +335,13 @@ def test_masked_judge_hides_personal_fields():
     text = blind_judge.render(user, [order], mask_personal=True)
     assert "Ruiz" not in text and "gmail" not in text and "Oak" not in text and "78701" not in text
     assert "Austin" in text and "#W1" in text
+
+
+def test_new_seed_style_builds_default_to_real_world_identities(seed):
+    expanded, manifest = generate_retail(
+        copy.deepcopy(seed), [f"d{i}" for i in range(600)], 3, reference=seed, style="seed"
+    )
+    assert manifest["identities"] == "reviewed real-world vocabulary"
+    assert manifest["geography"] == "reviewed vocabulary"
+    new = [u for k, u in expanded["users"].items() if k not in seed["users"]]
+    assert not any(u["email"].endswith("@example.com") for u in new)

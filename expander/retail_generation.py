@@ -352,6 +352,23 @@ class PopulationGeography:
         return self.address(state, city, zip_code, rng)
 
 
+VOCABULARIES = {
+    "identity": "recipes/retail-identity-vocabulary.json",
+    "geography": "recipes/retail-geography-vocabulary.json",
+}
+
+
+def reviewed_vocabulary(kind):
+    """The committed, reviewed vocabulary; generation refuses an unreviewed draft."""
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / VOCABULARIES[kind]
+    vocabulary = json.loads(path.read_text())
+    if not vocabulary.get("reviewed"):
+        raise ValueError(f"Review {path.name} before generating with it")
+    return vocabulary
+
+
 def street_suffix(street):
     return street.rsplit(" ", 1)[-1] if " " in street else ""
 
@@ -430,6 +447,15 @@ def generate_retail(
         raise ValueError("Generated user keys must be new and unique")
     if not 0 <= split_shipment_rate <= 1:
         raise ValueError("Split shipment rate must be between zero and one")
+    if style == "seed":
+        # New seed-style builds default to the reviewed real-world vocabularies. Pass False
+        # to reproduce an earlier release that copied the seed's placeholder identities.
+        if geography_vocabulary is None:
+            geography_vocabulary = reviewed_vocabulary("geography")
+        if identity_vocabulary is None:
+            identity_vocabulary = reviewed_vocabulary("identity")
+    geography_vocabulary = geography_vocabulary or None
+    identity_vocabulary = identity_vocabulary or None
     if identity_vocabulary is not None and (style != "seed" or geography_vocabulary is None):
         raise ValueError("Real-world identities need seed style and a geography vocabulary")
     rng = random.Random(seed)
