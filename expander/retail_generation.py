@@ -10,7 +10,7 @@ from decimal import Decimal
 
 from .benchmark_quality import basket_signature, quality_report
 from .customer_identity import token
-from .retail_identity import DOMAINS, FORMATS, varied_email
+from .retail_identity import DOMAINS, FORMATS, RealisticIdentities, varied_email
 
 
 def cents(value):
@@ -228,15 +228,32 @@ class PopulationGeography:
     with no street above ``max_street_share``. Seed cities keep the seed's ZIP prefixes.
     """
 
-    def __init__(self, reference, vocabulary, shapes, max_street_share=0.01, seed_city_share=0.85):
+    def __init__(
+        self,
+        reference,
+        vocabulary,
+        shapes,
+        max_street_share=0.01,
+        seed_city_share=0.45,
+        identities=None,
+    ):
         self.shapes = shapes
+        self.identities = identities
         homes = [u["address"] for u in reference["users"].values()]
         addresses = homes + [o["address"] for o in reference["orders"].values()]
         self.home_states = [a["state"] for a in homes]
         self.country = mode((a["country"] for a in addresses), "USA")
         self.cities = {}
+        # Real ZIP codes per city when the vocabulary lists them; a city without any is
+        # left out, unless the seed has it.
+        self.zips = {}
+        seed_places = {(a["state"], a["city"]) for a in addresses}
         for state, cities in vocabulary["states"].items():
             for city, entry in cities.items():
+                if "zip_codes" in entry:
+                    if not entry["zip_codes"] and (state, city) not in seed_places:
+                        continue
+                    self.zips[(state, city)] = list(entry["zip_codes"])
                 self.cities.setdefault(state, {})[city] = (
                     list(entry["zip_prefixes"]),
                     entry["population"],
@@ -267,6 +284,11 @@ class PopulationGeography:
             share_matched_weights(self.streets, seed_streets, street_suffix), max_street_share
         )
         self.suites = sorted({a["address2"] for a in addresses})
+        self.used = {self.key(a) for a in addresses}
+
+    @staticmethod
+    def key(address):
+        return (address["address1"], address["address2"], address["city"], address["zip"])
 
     def place(self, state, rng, exclude_city=None):
         cities = [c for c in self.cities.get(state, {}) if c != exclude_city]
@@ -276,20 +298,34 @@ class PopulationGeography:
         return city, self.zip_code(state, city, rng)
 
     def zip_code(self, state, city, rng):
+        if self.zips.get((state, city)):
+            return rng.choice(self.zips[(state, city)])
         return rng.choice(self.cities[state][city][0]) + f"{rng.randrange(100):02d}"
 
     def street(self, rng):
         return rng.choices(self.streets, self.street_weights)[0]
 
     def address(self, state, city, zip_code, rng):
-        return {
-            "address1": f"{self.shapes.street_number(rng)} {self.street(rng)}",
-            "address2": self.shapes.renumber(rng.choice(self.suites), rng),
-            "city": city,
-            "country": self.country,
-            "state": state,
-            "zip": zip_code,
-        }
+        """A new address; with real-world identities, no two addresses are the same."""
+        for _ in range(1000):
+            if self.identities is None:
+                number = self.shapes.street_number(rng)
+                unit = self.shapes.renumber(rng.choice(self.suites), rng)
+            else:
+                number = self.identities.house_number(rng)
+                unit = self.identities.address2(rng)
+            address = {
+                "address1": f"{number} {self.street(rng)}",
+                "address2": unit,
+                "city": city,
+                "country": self.country,
+                "state": state,
+                "zip": zip_code,
+            }
+            if self.identities is None or self.key(address) not in self.used:
+                self.used.add(self.key(address))
+                return address
+        raise ValueError("Cannot allocate a new address within the retry budget")
 
     def home(self, rng):
         state = rng.choice(self.home_states)
@@ -309,8 +345,10 @@ class PopulationGeography:
             city, zip_code = self.place(state, rng, exclude_city=city)
         else:
             zip_code = home["zip"]
-            while zip_code == home["zip"]:
+            for _ in range(100):
                 zip_code = self.zip_code(state, city, rng)
+                if zip_code != home["zip"]:
+                    break
         return self.address(state, city, zip_code, rng)
 
 
@@ -353,6 +391,8 @@ def generate_retail(
     payment_sources=None,
     name_vocabulary=None,
     geography_vocabulary=None,
+    identity_vocabulary=None,
+    seed_city_share=0.45,
     unique_baskets=True,
     reference=None,
     split_shipment_rate=0.2,
@@ -375,6 +415,10 @@ def generate_retail(
     repeat and name lengths follow the seed's; and baskets draw from every catalog variant,
     as seed orders do, including variants now marked unavailable.
     Name, ZIP code combinations stay unique so the tau2 lookup tool stays unambiguous.
+    With ``identity_vocabulary``, a seed-style build keeps the seed's system identifiers and
+    business records but gives customers real-world identities instead of the seed's
+    placeholders: unique frequency-weighted full names, unique emails at real providers in
+    real formats, real house numbers and second address lines, and unique addresses.
     In seed mode ``user_keys`` only sets how many customers to add.
     """
     if style not in ("varied", "seed"):
@@ -386,8 +430,15 @@ def generate_retail(
         raise ValueError("Generated user keys must be new and unique")
     if not 0 <= split_shipment_rate <= 1:
         raise ValueError("Split shipment rate must be between zero and one")
+    if identity_vocabulary is not None and (style != "seed" or geography_vocabulary is None):
+        raise ValueError("Real-world identities need seed style and a geography vocabulary")
     rng = random.Random(seed)
     seed_shapes = SeedShapes(reference) if style == "seed" else None
+    realistic = (
+        RealisticIdentities(identity_vocabulary, original["users"].values())
+        if identity_vocabulary is not None
+        else None
+    )
     identifiers = Identifiers(original, seed_shapes, rng)
     expanded = copy.deepcopy(original)
     profiles = list(original["users"].values())
@@ -417,7 +468,13 @@ def generate_retail(
     template_deck = Deck(templates, rng)
     home_deck = Deck([u["address"] for u in templates], rng)
     geography = (
-        PopulationGeography(reference, geography_vocabulary, seed_shapes)
+        PopulationGeography(
+            reference,
+            geography_vocabulary,
+            seed_shapes,
+            seed_city_share=seed_city_share,
+            identities=realistic,
+        )
         if style == "seed" and geography_vocabulary is not None
         else Geography(reference, seed_shapes)
     )
@@ -501,7 +558,12 @@ def generate_retail(
         else "seed tuples",
         "split_shipment_rate": split_shipment_rate,
         "style": style,
-        "full_names_unique_across_seed_and_generated": style == "varied",
+        "full_names_unique_across_seed_and_generated": style == "varied" or realistic is not None,
+        "identities": "reviewed real-world vocabulary"
+        if realistic is not None
+        else "seed placeholders"
+        if style == "seed"
+        else "balanced presentation mix",
         "seed": seed,
         "method": "Whole seed customer histories as templates: payment-method structure, and per order the status, basket size, payment method, transaction pattern, fulfillment presence and shipping-address shape. New catalog baskets, names, emails, street addresses and identifiers. Alternate shipping addresses reuse seed geographic tuples. Processed and delivered orders with three or more items split into two shipments at the declared rate.",
         "identity_policy": {
@@ -532,7 +594,9 @@ def generate_retail(
         if "user_id" in user:
             user["user_id"] = key
         for _ in range(1000):
-            if name_weights is None:
+            if realistic is not None:
+                name = realistic.name(rng)
+            elif name_weights is None:
                 name = {"first_name": rng.choice(first_names), "last_name": rng.choice(last_names)}
             else:
                 name = {
@@ -550,9 +614,10 @@ def generate_retail(
             raise ValueError("Cannot allocate an unambiguous customer style")
         street = address["address1"].split(" ", 1)
         if style == "seed":
-            if len(street) == 2:
-                address["address1"] = f"{seed_shapes.street_number(rng)} {street[1]}"
-            address["address2"] = seed_shapes.renumber(address["address2"], rng)
+            if realistic is None:
+                if len(street) == 2:
+                    address["address1"] = f"{seed_shapes.street_number(rng)} {street[1]}"
+                address["address2"] = seed_shapes.renumber(address["address2"], rng)
             first, last = token(name["first_name"]), token(name["last_name"])
             while True:
                 key = f"{first}_{last}_{random_digits(rng, seed_shapes.user_id_digits)}"
@@ -561,11 +626,14 @@ def generate_retail(
                     break
             if "user_id" in user:
                 user["user_id"] = key
-            while True:
-                email = f"{first}.{last}{random_digits(rng, seed_shapes.email_digits)}@{seed_shapes.email_domain}"
-                if email.casefold() not in emails:
-                    emails.add(email.casefold())
-                    break
+            if realistic is not None:
+                email = realistic.email(name, rng)
+            else:
+                while True:
+                    email = f"{first}.{last}{random_digits(rng, seed_shapes.email_digits)}@{seed_shapes.email_domain}"
+                    if email.casefold() not in emails:
+                        emails.add(email.casefold())
+                        break
             user.update(name=name, address=address, email=email)
         else:
             if len(street) == 2:
@@ -738,6 +806,12 @@ def generate_retail(
             failures.append("Email format coverage incomplete")
     else:
         mismatched = seed_format_mismatches(reference, expanded, original)
+        if realistic is not None:
+            # Personal fields follow the real-world vocabulary instead of the seed's
+            # placeholders; system identifiers still follow the seed's formats.
+            manifest["personal_formats_not_in_seed"] = {
+                k: len(mismatched.pop(k)) for k in PERSONAL_FORMATS
+            }
         manifest["seed_format_mismatches"] = mismatched
         if any(mismatched.values()):
             failures.append("Generated identifiers do not match the seed formats")
@@ -892,6 +966,9 @@ def length_matched_weights(names, seed_names):
 def shape(value):
     """Lexical shape: digits become 9, letter runs become a."""
     return re.sub(r"[A-Za-z]+", "a", re.sub(r"\d", "9", value))
+
+
+PERSONAL_FORMATS = ("emails", "street_numbers", "suites")
 
 
 def seed_format_mismatches(reference, expanded, original):

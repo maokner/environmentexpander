@@ -128,6 +128,32 @@ def publish(source, destination, checkout):
             raise ValueError("Seed-style identities are only defined for retail")
         mismatches = seed_format_mismatches(original, expanded, original)
         quality = {"passed": not any(mismatches.values()), "seed_format_mismatches": mismatches}
+        if report.get("generation", {}).get("identities") == "reviewed real-world vocabulary":
+            # Personal fields follow a reviewed real-world vocabulary instead of the seed's
+            # placeholders: system identifiers keep the seed's formats, and names and
+            # emails must be unique and never use a placeholder domain.
+            from .retail_generation import PERSONAL_FORMATS
+            from .retail_identity import PLACEHOLDER_DOMAINS, letters
+
+            for field in PERSONAL_FORMATS:
+                mismatches.pop(field)
+            users = list(expanded["users"].values())
+            new = [u for k, u in expanded["users"].items() if k not in original["users"]]
+            names = [
+                (letters(u["name"]["first_name"]), letters(u["name"]["last_name"])) for u in users
+            ]
+            seed_names = {
+                (letters(u["name"]["first_name"]), letters(u["name"]["last_name"]))
+                for u in original["users"].values()
+            }
+            emails = [u["email"].casefold() for u in users]
+            quality = {
+                "passed": not any(mismatches.values())
+                and len(set(names) - seed_names) == len(new)
+                and len(set(emails)) == len(emails)
+                and not any(u["email"].rpartition("@")[2] in PLACEHOLDER_DOMAINS for u in new),
+                "seed_format_mismatches": mismatches,
+            }
     else:
         quality = customer_quality(original, additions)
     if not result["passed"] or not quality["passed"]:

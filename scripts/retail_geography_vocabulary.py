@@ -18,6 +18,7 @@ import os
 import random
 import re
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
@@ -76,6 +77,22 @@ Walnut, Ridge, Lincoln, Mill. One capitalized ASCII word each, no first names of
 Do not repeat any word above.
 Return JSON {{"values": [...]}}."""
 
+
+class CityZips(Model):
+    city: str
+    zip_codes: list[str]
+
+
+class StateZips(Model):
+    cities: list[CityZips]
+
+
+ZIPS = """For each of these cities and towns in {state} (state code), list the real 5-digit
+ZIP codes that residential mailing addresses in that city use, up to {count} per city,
+most populous first. Only ZIP codes that exist; no PO box only or unique business ZIP codes.
+Cities: {cities}.
+Return JSON {{"cities": [{{"city": "...", "zip_codes": ["78701"]}}]}}."""
+
 SUFFIXES_PER_WORD = 2
 
 # Human review of the drafted file. Each removal names the entry and why it was removed.
@@ -96,6 +113,33 @@ REVIEW_REMOVALS = {
                 "Babylon",
                 "Ramapo",
             )
+        },
+    },
+    "zip_codes": {
+        "DC": {
+            **{
+                z: "Unique ZIP code of an institution or federal agency, not residential"
+                for z in [
+                    "20045",
+                    "20049",
+                    "20052",
+                    "20053",
+                    "20057",
+                    "20059",
+                    "20060",
+                    "20064",
+                    "20066",
+                    "20068",
+                    "20071",
+                    "20073",
+                    "20080",
+                    "20090",
+                    "20202",
+                    "20204",
+                    "20220",
+                    "20228",
+                ]
+            },
         },
     },
     "street_words": {
@@ -194,6 +238,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cities-per-state", type=int, default=40)
     parser.add_argument("--streets", type=int, default=200)
+    parser.add_argument("--zips-per-city", type=int, default=40)
     parser.add_argument("--output", type=Path, default=OUT)
     args = parser.parse_args()
     load_project_env()
@@ -242,6 +287,46 @@ def main():
     for state, removals in REVIEW_REMOVALS["cities"].items():
         for name in removals:
             result["states"][state].pop(name, None)
+
+    # Real ZIP codes per city, so addresses do not use ZIP codes that do not exist. A ZIP
+    # code is kept only if it falls in the state's USPS range and no other city claims it.
+    def draft_zips(state):
+        names = sorted(result["states"][state])
+        found = {}
+        for start in range(0, len(names), 10):
+            prompt = ZIPS.format(
+                state=state, count=args.zips_per_city, cities=", ".join(names[start : start + 10])
+            )
+            for attempt in range(4):
+                try:
+                    drafted = model_cli.call(
+                        prompt, StateZips, log, timeout=600, backend="gateway", cache_dir=cache
+                    )
+                    break
+                except ValueError:
+                    if attempt == 3:
+                        raise
+            result["provenance"]["prompts"][f"{state}:zips:{start}"] = hashlib.sha256(
+                prompt.encode()
+            ).hexdigest()
+            for entry in drafted.cities:
+                if entry.city in result["states"][state]:
+                    found.setdefault(entry.city, set()).update(
+                        z
+                        for z in entry.zip_codes
+                        if re.fullmatch(r"\d{5}", z) and prefix_in_state(z[:3], state)
+                    )
+        return state, found
+
+    with ThreadPoolExecutor(8) as pool:
+        drafted_zips = dict(pool.map(draft_zips, states))
+    for state, found in drafted_zips.items():
+        claims = Counter(z for zips in found.values() for z in zips)
+        for city, entry in result["states"][state].items():
+            removed = REVIEW_REMOVALS["zip_codes"].get(state, {})
+            zips = sorted(z for z in found.get(city, ()) if claims[z] == 1 and z not in removed)
+            rejected["zip_claimed_by_two_cities"] += len(found.get(city, ())) - len(zips)
+            entry["zip_codes"] = zips
 
     seed_streets = sorted({a["address1"].split(" ", 1)[1] for a in addresses})
     suffix_counts = Counter(street_suffix(a["address1"].split(" ", 1)[1]) for a in addresses)

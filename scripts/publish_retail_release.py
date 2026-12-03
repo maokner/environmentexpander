@@ -1,7 +1,7 @@
-"""Package the November 30 retail release, publish it, then download and verify it.
+"""Package the December 3 retail release, publish it, then download and verify it.
 
-    .venv/bin/python scripts/publish_retail_20261130.py --package-only
-    .venv/bin/python scripts/publish_retail_20261130.py --token-file PATH
+    .venv/bin/python scripts/publish_retail_release.py --package-only
+    .venv/bin/python scripts/publish_retail_release.py --token-file PATH
 
 The token file is read once and deleted. The receipt records the pinned revision and the
 hash and SQLite checks run on the downloaded copy.
@@ -15,9 +15,9 @@ import sqlite3
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-RUN = ROOT / "runs/retail-r4-20261130"
+RUN = ROOT / "runs/retail-r5-20261203"
 OUT = RUN / "upload"
-REPO_NAME = "environmentexpander-retail-20261130"
+REPO_NAME = "environmentexpander-retail-20261203"
 PREVIOUS = "environmentexpander-20261118"
 FILES = [
     "original.json",
@@ -41,14 +41,14 @@ def sha256(path):
 
 def readme(acceptance, gates, report):
     fidelity, judge = acceptance["fidelity"], acceptance["blind_judge"]
-    earlier = acceptance["fidelity_comparisons"].get("november_19", {})
+    review = acceptance["identity_review"]
+    identities = acceptance["identities"]
     population = acceptance["population"]
     checks, scale = population["checks"], population["scale"]
-    earlier_population = acceptance["population_comparisons"].get("november_19", {})
     added = report["counts_added"]
 
-    def passed(result, name):
-        return "Passed" if result.get("checks", {}).get(name, {}).get("passed") else "Failed"
+    def percent(value):
+        return f"{100 * value:.0f}%"
 
     return f"""---
 license: mit
@@ -59,11 +59,11 @@ tags:
 - sqlite
 - tau2
 - environment-generation
-pretty_name: EnvironmentExpander tau2 retail release 2026-11-30
+pretty_name: EnvironmentExpander tau2 retail release 2026-12-03
 size_categories:
 - 10K<n<100K
 ---
-# EnvironmentExpander tau² retail release, November 30, 2026
+# EnvironmentExpander tau² retail release, December 3, 2026
 
 This release expands the tau² retail environment by {added["users"]:,} customers and {added["orders"]:,} orders.
 The 500 seed customers, 1,000 seed orders and 50-product catalog are unchanged.
@@ -76,41 +76,37 @@ It replaces the retail data in [{PREVIOUS}](https://huggingface.co/datasets/mokn
 - `retail/snapshot/` loads directly into the pinned tau² retail tools.
 - `retail/retail.sqlite` is a queryable projection; the `cohort` column marks seed and generated rows.
 - `retail/tools.json`, `retail/policy.md` and `retail/source-license.txt` come from the pinned tau² source.
-- `name-vocabulary.json` and `geography-vocabulary.json` are the reviewed DeepSeek-drafted
-  name, city and street lists used for new customers.
+- `identity-vocabulary.json` and `geography-vocabulary.json` are the reviewed DeepSeek-drafted
+  name, email, city, street and ZIP code lists used for new customers.
 - `acceptance.json` and `gates.json` are the release receipts.
 
-## What changed from November 18
+## Customers
 
-New records copy the seed's own formats for user IDs, emails, street and suite numbers, and order, payment and tracking IDs.
-Names come from a reviewed list and follow the seed's name lengths.
-Addresses come from a reviewed list of {scale["street_names"]:,} street names and {scale["cities"]} cities in the seed's 13 states.
-Most customers live in the seed's 20 cities, as seed customers do, and ZIP codes join each city's prefix with two random digits, as the seed's do.
-Customer histories are sampled from the seed, so counts vary as a real sample's would instead of repeating the seed's exactly.
-Baskets draw from the whole catalog, including variants the catalog now marks unavailable, as about a third of seed order items are.
+New customers have real-world identities instead of the seed's placeholders.
+Every full name, email and home address is unique, and none repeats a seed customer's.
+Names are weighted by how common they are in the US, emails use {identities["scale"]["email_providers"]} real providers in common formats, about 39% of addresses have an apartment or unit line, and addresses use real ZIP codes in {scale["cities"]} cities of the seed's 13 states.
+User IDs, order, payment and tracking IDs, payment methods and order histories follow the seed, so the tau² tools and policy work unchanged.
+The 500 seed customers keep their `example.com` emails, because tau² tasks look customers up by them.
 
 ## Checks
 
-| Check | November 19 | This release |
-| --- | --- | --- |
-| Classifier AUC, users | {earlier.get("users", {}).get("auc", "")} | {fidelity["users"]["auc"]} |
-| Classifier AUC, orders | {earlier.get("orders", {}).get("auc", "")} | {fidelity["orders"]["auc"]} |
-| Blind DeepSeek judge accuracy | {judge.get("november_19", {}).get("mean_accuracy", "")} | {judge["this_release"]["mean_accuracy"]} |
-| ZIP codes shared within a seed-sized sample (seed {checks["zip_sharing"]["seed"]}) | {earlier_population.get("checks", {}).get("zip_sharing", {}).get("generated_subsample_mean", "")} | {checks["zip_sharing"]["generated_subsample_mean"]} |
-| Largest share of customers on one street name | {earlier_population.get("checks", {}).get("street_concentration", {}).get("share", "")} | {checks["street_concentration"]["share"]} |
-| Counts vary like a sample, not a tiled copy | {passed(earlier_population, "natural_variation")} | {passed(population, "natural_variation")} |
+| Check | Result |
+| --- | --- |
+| Customers sharing a full name, email or home address | 0 |
+| Generated customers a DeepSeek reviewer flagged as fake | {percent(review["this_release"]["generated_flag_rate"])} (placeholder controls: {percent(review["this_release"]["control_flag_rate"])}) |
+| Blind DeepSeek judge on orders and payments | {percent(judge["this_release"]["mean_accuracy"])} correct; 50% is a coin flip |
+| Classifier AUC on customers and orders, against the seed | {fidelity["users"]["auc"]} and {fidelity["orders"]["auc"]}; 0.5 means it cannot tell |
+| Customers sharing a ZIP code within a seed-sized sample | {checks["zip_sharing"]["generated_subsample_mean"]} (seed {checks["zip_sharing"]["seed"]}) |
 
-The classifier is a count-based naive Bayes over lexical features, scored on held-out records; 0.5 means it cannot tell generated from real records.
-The judge sees eight real and eight generated customers per round and must name half; 0.5 is a coin flip.
-The population checks look across all customers at once, which the classifier and judge cannot.
+The classifier is a count-based naive Bayes over lexical features, scored on held-out records.
+The judge and the classifier compare business records and system IDs with the seed, and leave out names, emails and street addresses, which replace the seed's placeholders on purpose.
 All release gates passed: {", ".join(k for k, v in gates.items() if v)}.
 The pinned tau² tools read every generated order and customer, and cancellation refunds and address changes were checked.
 
 ## Limits
 
-The checks compare records with the seed, which is itself synthetic, and keep its quirks, such as cancelled orders that keep a tracking number.
-States follow the seed's 13; customers outside them would be easy to spot against the seed.
-The catalog is unchanged, so in the full population exact repeated baskets are more common than in the seed, though a seed-sized sample matches the seed's rate.
+The vocabularies are DeepSeek drafts that were reviewed but not checked against Census or USPS files.
+Records keep the seed's business quirks, such as cancelled orders that keep a tracking number.
 No hidden rules are planted in this release.
 Solver difficulty and training quality have not been evaluated.
 """
@@ -124,7 +120,9 @@ def package():
     for name in FILES:
         shutil.copyfile(target / name, OUT / "retail" / name)
     shutil.copytree(target / "snapshot", OUT / "retail/snapshot")
-    shutil.copyfile(ROOT / "recipes/retail-name-vocabulary.json", OUT / "name-vocabulary.json")
+    shutil.copyfile(
+        ROOT / "recipes/retail-identity-vocabulary.json", OUT / "identity-vocabulary.json"
+    )
     shutil.copyfile(
         ROOT / "recipes/retail-geography-vocabulary.json", OUT / "geography-vocabulary.json"
     )
@@ -156,7 +154,7 @@ def publish(token_file):
         repo_id=repo,
         repo_type="dataset",
         folder_path=OUT,
-        commit_message="Release November 30 tau2 retail expansion with realism receipts",
+        commit_message="Release December 3 tau2 retail expansion with realism receipts",
     ).oid
     downloaded = Path(
         snapshot_download(
@@ -215,7 +213,7 @@ def point_previous_release(api, repo):
         path_in_repo="README.md",
         repo_id=previous,
         repo_type="dataset",
-        commit_message="Point retail users to the November 30 release",
+        commit_message="Point retail users to the December 3 release",
     )
     print("updated", previous, "card")
 

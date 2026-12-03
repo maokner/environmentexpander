@@ -13,7 +13,8 @@ import random
 import re
 from collections import Counter, defaultdict
 
-from .retail_generation import street_suffix
+from .retail_generation import sampling_tvd_bound, street_suffix
+from .retail_identity import PLACEHOLDER_DOMAINS, letters, matches, pattern_family
 
 PASS_AUC = 0.6
 
@@ -94,7 +95,7 @@ def two_sample(real, generated, *, seed=0, permutations=20):
     return {
         "records_per_side": size,
         "auc": round(overall, 4),
-        "null_auc_95th_percentile": round(null[int(0.95 * (len(null) - 1))], 4),
+        "null_auc_95th_percentile": round(null[int(0.95 * (len(null) - 1))], 4) if null else None,
         "passed": overall <= PASS_AUC,
         "most_revealing_features": [
             {"feature": f, "auc": round(a, 4)}
@@ -140,6 +141,23 @@ def retail_user_features(user, orders):
     }
 
 
+# Customer-facing personal fields. The seed fills them with placeholders: 30 first and 30
+# last names, every email at example.com and a suite number on every address. A release
+# with real-world identities departs from the seed here on purpose, so these features are
+# reported separately and the identity checks below judge them instead.
+PERSONAL_FEATURES = (
+    "name_shape",
+    "first_name_length",
+    "last_name_length",
+    "last_name_hyphenated",
+    "email_domain",
+    "email_local_shape",
+    "email_from_name",
+    "street_number_length",
+    "suite_shape",
+)
+
+
 def retail_order_features(order, user, catalog):
     items = order["items"]
     prices, available = [], []
@@ -179,8 +197,12 @@ def retail_order_features(order, user, catalog):
     return features
 
 
-def retail_fidelity(seed, generated, *, seed_value=0, permutations=20):
-    """Compare generated retail users and orders with the seed's, record by record."""
+def retail_fidelity(seed, generated, *, seed_value=0, permutations=20, personal=True):
+    """Compare generated retail users and orders with the seed's, record by record.
+
+    With ``personal=False`` the comparison leaves out ``PERSONAL_FEATURES`` and reports how
+    far those fields depart from the seed's placeholders as ``personal_departures``.
+    """
     catalog = seed["products"]
 
     def users(data):
@@ -199,19 +221,41 @@ def retail_fidelity(seed, generated, *, seed_value=0, permutations=20):
         names = {k for row in rows for k in row if k.startswith("product:")}
         return [{**row, **{n: row.get(n, "no") for n in names}} for row in rows]
 
+    def without(rows, keep):
+        return [{k: v for k, v in row.items() if (k in PERSONAL_FEATURES) == keep} for row in rows]
+
     real_orders, generated_orders = orders(seed), orders(generated)
     both = product_features(real_orders + generated_orders)
     real_orders, generated_orders = both[: len(real_orders)], both[len(real_orders) :]
-    return {
+    real_users, generated_users = users(seed), users(generated)
+    result = {
         "method": __doc__.strip().split("\n\n")[1].replace("\n", " "),
         "pass_auc": PASS_AUC,
-        "users": two_sample(
-            users(seed), users(generated), seed=seed_value, permutations=permutations
-        ),
-        "orders": two_sample(
-            real_orders, generated_orders, seed=seed_value, permutations=permutations
-        ),
+        "personal_fields_compared": personal,
     }
+    if not personal:
+        result["personal_departures"] = two_sample(
+            without(real_users, True),
+            without(generated_users, True),
+            seed=seed_value,
+            permutations=0,
+        )
+        result["personal_departures"].pop("passed")
+        real_users, generated_users = (
+            without(real_users, False),
+            without(generated_users, False),
+        )
+        real_orders, generated_orders = (
+            without(real_orders, False),
+            without(generated_orders, False),
+        )
+    result["users"] = two_sample(
+        real_users, generated_users, seed=seed_value, permutations=permutations
+    )
+    result["orders"] = two_sample(
+        real_orders, generated_orders, seed=seed_value, permutations=permutations
+    )
+    return result
 
 
 # Population checks. The classifier compares one record at a time, so it cannot see a
@@ -366,6 +410,105 @@ def retail_population(seed, generated, *, seed_value=0, rounds=50):
     }
     return {
         "limits": {k: list(v) if isinstance(v, tuple) else v for k, v in limits.items()},
+        "checks": checks,
+        "scale": scale,
+        "passed": all(c["passed"] for c in checks.values()),
+    }
+
+
+def retail_identities(seed, generated, vocabulary, *, z=3):
+    """Do generated customers look like a real retailer's customers, as a table?
+
+    Full names, emails and addresses must be unique, no email may use a placeholder domain,
+    and the mix of email providers, email formats and second address lines must stay within
+    sampling noise of the reviewed real-world vocabulary.
+    """
+    users = list(generated["users"].values())
+    orders = list(generated["orders"].values())
+    seed_users = list(seed["users"].values())
+
+    def full_name(u):
+        return (letters(u["name"]["first_name"]), letters(u["name"]["last_name"]))
+
+    def address(a):
+        return (a["address1"], a["address2"], a["city"], a["state"], a["zip"])
+
+    names = Counter(full_name(u) for u in users)
+    seed_names = {full_name(u) for u in seed_users}
+    emails = Counter(u["email"].casefold() for u in users)
+    seed_emails = {u["email"].casefold() for u in seed_users}
+    homes = Counter(address(u["address"]) for u in seed_users + users)
+    owners = {}
+    for data in (seed, generated):
+        for o in data["orders"].values():
+            owners.setdefault(address(o["address"]), set()).add(o["user_id"])
+        for key, u in data["users"].items():
+            owners.setdefault(address(u["address"]), set()).add(key)
+    shared_shipping = sum(len(owners[address(o["address"])]) > 1 for o in orders) / len(orders)
+
+    def mix(observed, expected):
+        total = sum(observed.values())
+        tvd = (
+            sum(
+                abs(observed.get(k, 0) / total - expected.get(k, 0))
+                for k in observed.keys() | expected.keys()
+            )
+            / 2
+        )
+        bound = sampling_tvd_bound(list(expected.values()), total, z)
+        return {"tvd": round(tvd, 5), "bound": round(bound, 5), "passed": tvd <= bound}
+
+    families = Counter()
+    for pattern, share in vocabulary["email_patterns"].items():
+        families[pattern_family(pattern)] += share
+    observed_families = Counter()
+    for u in users:
+        found = [f for f in families if matches(f, u["email"], u["name"])]
+        # An email that fits several formats (an initial that is also the whole name)
+        # counts for the most specific one listed first in the vocabulary.
+        observed_families[found[0] if found else "other"] += 1
+    expected_units = Counter()
+    for form, share in vocabulary["address2_forms"].items():
+        expected_units["none" if form == "none" else "unit"] += share
+    checks = {
+        "unique_full_names": {
+            "repeated": sum(c - 1 for c in names.values()),
+            "same_as_seed": sum(n in seed_names for n in names),
+        },
+        "unique_emails": {
+            "repeated": sum(c - 1 for c in emails.values()),
+            "same_as_seed": sum(e in seed_emails for e in emails),
+        },
+        "placeholder_emails": {
+            "count": sum(e.rpartition("@")[2] in PLACEHOLDER_DOMAINS for e in emails)
+        },
+        "unique_home_addresses": {"shared": sum(homes[address(u["address"])] > 1 for u in users)},
+        "shipping_addresses_of_other_customers": {
+            "rate": round(shared_shipping, 6),
+            "limit": 0.001,
+            "passed": shared_shipping <= 0.001,
+        },
+        "email_providers": mix(
+            Counter(e.rpartition("@")[2] for e in emails), vocabulary["email_domains"]
+        ),
+        "email_formats": mix(observed_families, {k: v for k, v in families.items()}),
+        "second_address_line": mix(
+            Counter("unit" if u["address"]["address2"] else "none" for u in users),
+            expected_units,
+        ),
+    }
+    for name in ("unique_full_names", "unique_emails"):
+        checks[name]["passed"] = not any(checks[name].values())
+    checks["placeholder_emails"]["passed"] = not checks["placeholder_emails"]["count"]
+    checks["unique_home_addresses"]["passed"] = not checks["unique_home_addresses"]["shared"]
+    scale = {
+        "customers": len(users),
+        "distinct_first_names": len({u["name"]["first_name"] for u in users}),
+        "distinct_last_names": len({u["name"]["last_name"] for u in users}),
+        "email_providers": len({e.rpartition("@")[2] for e in emails}),
+        "most_common_last_name": Counter(u["name"]["last_name"] for u in users).most_common(1)[0],
+    }
+    return {
         "checks": checks,
         "scale": scale,
         "passed": all(c["passed"] for c in checks.values()),

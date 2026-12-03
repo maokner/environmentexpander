@@ -36,11 +36,15 @@ A lexical classifier and a blind DeepSeek judge can no longer tell its customers
 A second November 30 build also passes new population gates: addresses spread over a reviewed DeepSeek list of 504 cities and 2,192 streets, counts vary like a real sample, and gift card balances are whole dollars.
 See [the November 30 realism notes](docs/realism-2026-11-30.md).
 The public homepage was updated for the November 30 meeting, and the explorer gained the release with identity checks.
+On December 3 the retail release replaced the seed's placeholder identities with real-world ones from a reviewed DeepSeek vocabulary.
+Every new full name, email and home address is unique, emails use real providers, and addresses use drafted real ZIP codes.
+A DeepSeek reviewer flagged 2% of new customers as fake and all of the November 30 placeholder controls.
+See [the December 3 realism notes](docs/realism-2026-12-03.md).
 
 On November 25 Xuzhong described three layers of hidden information: task context, system rules and tool errors.
 Our planted rules are the data half of the system layer, and the agreed merge is to make tools return outcomes driven by those hidden fields.
-The next step is to hand the hotel ground truth to Xuzhong's task pipeline and plant hidden rules in the November 30 tau² retail release.
-Publish the `retail-r4-20261130` release to Hugging Face with `scripts/publish_retail_20261130.py` once a write token is available, in place of the recognizable November 18 retail data.
+The next step is to hand the hotel ground truth to Xuzhong's task pipeline and plant hidden rules in the December 3 tau² retail release.
+Publish the `retail-r5-20261203` release to Hugging Face with `scripts/publish_retail_release.py` once a write token is available, in place of the recognizable November 18 retail data.
 After that, make rule recommendation produce valid recipes without review, starting with the capacity template and fee sets that the model most often got wrong.
 Then use the expanded snapshots with the task-generation pipeline and measure task coverage and solvability.
 Review domain constraints and keep training and evaluation cohorts separate before using generated trajectories for training.

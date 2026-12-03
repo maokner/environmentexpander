@@ -6,7 +6,14 @@ from pathlib import Path
 import pytest
 
 from expander import blind_judge
-from expander.fidelity import auc, chi_square_p, retail_fidelity, retail_population
+from expander.fidelity import (
+    PERSONAL_FEATURES,
+    auc,
+    chi_square_p,
+    retail_fidelity,
+    retail_identities,
+    retail_population,
+)
 from expander.retail_generation import (
     capped,
     generate_retail,
@@ -20,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SEED = ROOT / "runs/tau2-upstream/data/tau2/domains/retail/db.json"
 VOCABULARY = json.loads((ROOT / "recipes/retail-name-vocabulary.json").read_text())
 GEOGRAPHY = json.loads((ROOT / "recipes/retail-geography-vocabulary.json").read_text())
+IDENTITY = json.loads((ROOT / "recipes/retail-identity-vocabulary.json").read_text())
 
 
 @pytest.fixture(scope="module")
@@ -152,13 +160,8 @@ def test_seed_style_addresses_come_from_the_reviewed_vocabulary(seed, build):
         address = user["address"]
         number, street = address["address1"].split(" ", 1)
         assert street in streets and number.isdigit() and len(address["zip"]) == 5
-        prefixes = GEOGRAPHY["states"][address["state"]].get(address["city"], {})
-        seed_prefixes = {
-            u["address"]["zip"][:3]
-            for u in seed["users"].values()
-            if u["address"]["city"] == address["city"]
-        }
-        assert address["zip"][:3] in set(prefixes.get("zip_prefixes", [])) | seed_prefixes
+        # Every city in the reviewed vocabulary lists real ZIP codes.
+        assert address["zip"] in GEOGRAPHY["states"][address["state"]][address["city"]]["zip_codes"]
         assert address["state"] in seed_states
     gift = [
         p["balance"]
@@ -210,3 +213,123 @@ def test_street_weights_follow_seed_suffixes_and_cap_single_streets():
     assert abs(sum(limited) - 1) < 1e-9 and max(limited) <= 0.25 + 1e-12
     with pytest.raises(ValueError):
         capped(weights, 0.1)
+
+
+@pytest.fixture(scope="module")
+def realistic(seed):
+    expanded, manifest = generate_retail(
+        copy.deepcopy(seed),
+        [f"k{i}" for i in range(1500)],
+        11,
+        geography_vocabulary=GEOGRAPHY,
+        identity_vocabulary=IDENTITY,
+        unique_baskets=False,
+        reference=seed,
+        style="seed",
+    )
+    additions = {
+        "users": {k: v for k, v in expanded["users"].items() if k not in seed["users"]},
+        "orders": {k: v for k, v in expanded["orders"].items() if k not in seed["orders"]},
+        "products": expanded["products"],
+    }
+    return manifest, additions
+
+
+def test_real_world_identities_are_unique_and_keep_seed_system_formats(seed, realistic):
+    manifest, additions = realistic
+    users = list(additions["users"].values())
+    assert manifest["identities"] == "reviewed real-world vocabulary"
+    assert not any(manifest["seed_format_mismatches"].values())
+    assert set(manifest["personal_formats_not_in_seed"]) == {"emails", "street_numbers", "suites"}
+    names = {(u["name"]["first_name"], u["name"]["last_name"]) for u in users}
+    seed_names = {(u["name"]["first_name"], u["name"]["last_name"]) for u in seed["users"].values()}
+    assert len(names) == len(users) and not names & seed_names
+    emails = {u["email"] for u in users}
+    assert len(emails) == len(users)
+    assert not any(e.endswith("@example.com") for e in emails)
+    assert len({e.rpartition("@")[2] for e in emails}) > 10
+    homes = {tuple(sorted(u["address"].items())) for u in users}
+    assert len(homes) == len(users)
+    assert 0.5 < sum(not u["address"]["address2"] for u in users) / len(users) < 0.75
+    for key, user in additions["users"].items():
+        assert key == user["user_id"]
+        assert user["name"]["first_name"] in IDENTITY["first_names"]
+        assert user["name"]["last_name"] in IDENTITY["last_names"]
+    result = retail_identities(seed, additions, IDENTITY)
+    assert result["passed"], result["checks"]
+
+
+def test_identity_checks_fail_placeholder_identities(seed, build):
+    _, _, additions = build
+    result = retail_identities(seed, additions, IDENTITY)
+    assert not result["passed"]
+    assert not result["checks"]["placeholder_emails"]["passed"]
+    assert not result["checks"]["unique_full_names"]["passed"]
+    assert not result["checks"]["email_providers"]["passed"]
+
+
+def test_fidelity_can_leave_personal_fields_to_the_identity_checks(seed, realistic):
+    _, additions = realistic
+    result = retail_fidelity(seed, additions, permutations=3, personal=False)
+    assert result["users"]["passed"] and result["orders"]["passed"]
+    compared = {f["feature"] for f in result["users"]["most_revealing_features"]}
+    assert not compared & set(PERSONAL_FEATURES)
+    # The departure from the seed's placeholders is reported, not hidden.
+    assert result["personal_departures"]["auc"] > 0.95
+    assert "passed" not in result["personal_departures"]
+
+
+def test_identity_judge_counts_generated_and_control_flags_separately(monkeypatch):
+    generated = [
+        {
+            "name": {"first_name": "Ana", "last_name": f"Ruiz{i}"},
+            "email": f"ana{i}@gmail.com",
+            "address": {
+                "address1": f"{i} Oak Street",
+                "address2": "",
+                "city": "Austin",
+                "state": "TX",
+                "zip": "78701",
+            },
+        }
+        for i in range(8)
+    ]
+    controls = [
+        {**g, "email": g["email"].replace("gmail.com", "example.com")} for g in generated[:4]
+    ]
+
+    def flag_placeholders(prompt, output_model, *args, **kwargs):
+        assert kwargs["backend"] == "gateway"
+        flagged = [
+            {"label": line.split(":", 1)[0], "reason": "example.com"}
+            for line in prompt.splitlines()
+            if "@example.com" in line
+        ]
+        return output_model(flagged=flagged)
+
+    monkeypatch.setattr(blind_judge.model_cli, "call", flag_placeholders)
+    result = blind_judge.identity_judge(
+        generated, controls, rounds=2, per_round=4, controls_per_round=2, seed=3
+    )
+    assert result["generated_flag_rate"] == 0 and result["control_flag_rate"] == 1
+
+
+def test_masked_judge_hides_personal_fields():
+    user = {
+        "user_id": "ana_ruiz_1234",
+        "name": {"first_name": "Ana", "last_name": "Ruiz"},
+        "email": "ana@gmail.com",
+        "address": {
+            "address1": "1 Oak",
+            "address2": "",
+            "city": "Austin",
+            "state": "TX",
+            "zip": "78701",
+            "country": "USA",
+        },
+        "payment_methods": {},
+    }
+    order = {"order_id": "#W1", "user_id": "ana_ruiz_1234", "address": user["address"], "items": []}
+    text = blind_judge.render(user, [order], mask_personal=True)
+    assert "Ruiz" not in text and "gmail" not in text and "Oak" not in text and "78701" not in text
+    assert "Austin" in text and "#W1" in text

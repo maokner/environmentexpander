@@ -1,15 +1,18 @@
-"""Large tau2 retail release whose records cannot be told apart from the seed's.
+"""Large tau2 retail release with real-world customer identities and seed-like records.
 
 Run with the pinned tau2 worker interpreter, which also has this project installed:
 
     runs/tau2-venv/bin/python scripts/retail_seed_style_release.py
 
-Generation is code only, using the reviewed DeepSeek name and address vocabularies. The
+Generation is code only, using reviewed DeepSeek identity and address vocabularies.
+Customers get unique real-world names, emails and addresses instead of the seed's
+placeholders, while system identifiers, payment methods and orders follow the seed. The
 build must pass the seed-policy audit, all 13 behavior checks, an independent SQL recount
-and the native tau2 tools, as the November 19 release did. It must also pass a lexical
-two-sample test against the seed, population checks that look across all customers at
-once, and a blind DeepSeek judge. Earlier releases are scored with the same tests for
-comparison.
+and the native tau2 tools, as the November 19 release did. Business records must pass a
+lexical two-sample test against the seed and a blind DeepSeek judge, populations must pass
+checks that look across all customers at once, and identities must be unique, follow the
+reviewed real-world mix, and pass a DeepSeek review for fake-looking customers. Earlier
+releases are scored with the same tests for comparison.
 """
 
 import argparse
@@ -24,8 +27,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from expander.blind_judge import judge
-from expander.fidelity import retail_fidelity, retail_population
+from expander.blind_judge import identity_judge, judge
+from expander.fidelity import retail_fidelity, retail_identities, retail_population
 from expander.retail_coverage import load_behaviors, retail_coverage
 from expander.retail_generation import generate_retail
 from expander.snapshots import publish
@@ -42,15 +45,23 @@ from scripts.retail_behavior_release import (
 )
 
 RECIPE = ROOT / "recipes/retail-release.json"
-VOCABULARY = ROOT / "recipes/retail-name-vocabulary.json"
 GEOGRAPHY = ROOT / "recipes/retail-geography-vocabulary.json"
+IDENTITY = ROOT / "recipes/retail-identity-vocabulary.json"
 CHECKOUT = ROOT / "runs/tau2-upstream"
 PREVIOUS = ROOT / "runs/retail-r2-20261118/retail/expanded.json"
 NOVEMBER_18 = ROOT / "runs/release-20261118/retail/expanded.json"
 FIRST_NOVEMBER_30 = ROOT / "runs/retail-r3-20261130/retail/expanded.json"
-RELEASE = "retail-r4-20261130"
+NOVEMBER_30 = ROOT / "runs/retail-r4-20261130/retail/expanded.json"
+RELEASE = "retail-r5-20261203"
 OUT = ROOT / "runs" / RELEASE
 JUDGE_MAX_ACCURACY = 0.6
+# Identity review: at most 10% of generated customers may be flagged as fake, and the
+# judge must flag at least 75% of the November 30 placeholder identities used as controls.
+IDENTITY_MAX_FLAG_RATE = 0.1
+IDENTITY_MIN_CONTROL_RATE = 0.75
+# Share of customers in the seed's 20 cities. The rest live in the same states' other
+# cities, weighted by population.
+SEED_CITY_SHARE = 0.45
 
 
 def cohort(original, data):
@@ -76,10 +87,10 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     behaviors, recipe = load_behaviors(RECIPE)
     generation = recipe["generation"]
-    vocabulary = json.loads(VOCABULARY.read_text())
-    assert vocabulary["reviewed"], "Review the DeepSeek name vocabulary before building"
     geography = json.loads(GEOGRAPHY.read_text())
     assert geography["reviewed"], "Review the DeepSeek address vocabulary before building"
+    identity = json.loads(IDENTITY.read_text())
+    assert identity["reviewed"], "Review the DeepSeek identity vocabulary before building"
     pristine = json.loads((CHECKOUT / "data/tau2/domains/retail/db.json").read_text())
     before = digest(pristine)
 
@@ -89,8 +100,9 @@ def main():
         [f"new_{i}" for i in range(args.customers)],
         args.seed,
         payment_sources=generation["payment_sources"],
-        name_vocabulary={k: vocabulary[k] for k in ("first_names", "last_names")},
         geography_vocabulary=geography,
+        identity_vocabulary=identity,
+        seed_city_share=SEED_CITY_SHARE,
         unique_baskets=generation["unique_baskets"],
         reference=pristine,
         split_shipment_rate=generation["split_shipment_rate"],
@@ -125,18 +137,30 @@ def main():
         flush=True,
     )
 
-    fidelity = retail_fidelity(pristine, cohort(pristine, expanded))
+    fidelity = retail_fidelity(pristine, cohort(pristine, expanded), personal=False)
     population = retail_population(pristine, cohort(pristine, expanded))
-    comparisons, population_comparisons = {}, {}
+    identities = retail_identities(pristine, cohort(pristine, expanded), identity)
+    comparisons, population_comparisons, identity_comparisons = {}, {}, {}
+    earlier_releases = {}
     for name, path in (
         ("november_18", NOVEMBER_18),
         ("november_19", PREVIOUS),
         ("first_november_30", FIRST_NOVEMBER_30),
+        ("november_30", NOVEMBER_30),
     ):
         if path.exists():
             earlier = cohort(pristine, json.loads(path.read_text()))
-            comparisons[name] = retail_fidelity(pristine, earlier)
+            earlier_releases[name] = earlier
+            comparisons[name] = retail_fidelity(pristine, earlier, personal=False)
             population_comparisons[name] = retail_population(pristine, earlier)
+            identity_comparisons[name] = retail_identities(pristine, earlier, identity)
+    print(
+        "identities",
+        identities["passed"],
+        {k: v["passed"] for k, v in identities["checks"].items()},
+        {k: v["passed"] for k, v in identity_comparisons.items()},
+        flush=True,
+    )
     print(
         "population",
         population["passed"],
@@ -154,6 +178,7 @@ def main():
     )
 
     real = pairs(pristine)
+    # Personal fields are left out here; the identity judge below reviews them.
     blind = {
         "max_accuracy": JUDGE_MAX_ACCURACY,
         "this_release": judge(
@@ -164,6 +189,7 @@ def main():
             seed=args.seed,
             log_dir=out / "judge-calls",
             cache_dir=ROOT / "runs/cache",
+            mask_personal=True,
         ),
     }
     if PREVIOUS.exists():
@@ -176,7 +202,44 @@ def main():
             seed=args.seed,
             log_dir=out / "judge-calls-previous",
             cache_dir=ROOT / "runs/cache",
+            mask_personal=True,
         )
+    generated_users = list(cohort(pristine, expanded)["users"].values())
+    controls = list(earlier_releases["november_30"]["users"].values())
+    identity_review = {
+        "max_flag_rate": IDENTITY_MAX_FLAG_RATE,
+        "min_control_flag_rate": IDENTITY_MIN_CONTROL_RATE,
+        "controls": "November 30 release customers, whose identities copy the seed's placeholders",
+        "this_release": identity_judge(
+            generated_users,
+            controls,
+            rounds=args.judge_rounds,
+            per_round=16,
+            controls_per_round=4,
+            seed=args.seed,
+            log_dir=out / "identity-judge-calls",
+            cache_dir=ROOT / "runs/cache",
+        ),
+    }
+    if "november_19" in earlier_releases:
+        identity_review["november_19"] = identity_judge(
+            list(earlier_releases["november_19"]["users"].values()),
+            controls,
+            rounds=3,
+            per_round=16,
+            controls_per_round=4,
+            seed=args.seed,
+            log_dir=out / "identity-judge-calls-previous",
+            cache_dir=ROOT / "runs/cache",
+        )
+    print(
+        "identity judge",
+        identity_review["this_release"]["generated_flag_rate"],
+        identity_review["this_release"]["control_flag_rate"],
+        "november 19",
+        identity_review.get("november_19", {}).get("generated_flag_rate"),
+        flush=True,
+    )
     print(
         "judge accuracy",
         blind["this_release"]["mean_accuracy"],
@@ -210,11 +273,12 @@ def main():
         "counts_added": {t: len(r) for t, r in additions.items()},
         "generation_seconds": seconds,
         "generation": manifest,
-        "name_vocabulary": {
-            "file": "recipes/retail-name-vocabulary.json",
-            "sha256": sha256(VOCABULARY),
-            "provenance": vocabulary["provenance"],
+        "identity_vocabulary": {
+            "file": "recipes/retail-identity-vocabulary.json",
+            "sha256": sha256(IDENTITY),
+            "provenance": identity["provenance"],
         },
+        "seed_city_share": SEED_CITY_SHARE,
         "geography_vocabulary": {
             "file": "recipes/retail-geography-vocabulary.json",
             "sha256": sha256(GEOGRAPHY),
@@ -251,6 +315,9 @@ def main():
         "fidelity_comparisons": comparisons,
         "population": population,
         "population_comparisons": population_comparisons,
+        "identities": identities,
+        "identity_comparisons": identity_comparisons,
+        "identity_review": identity_review,
         "blind_judge": blind,
         "native": native,
         "examples": examples(pristine, additions),
@@ -261,11 +328,15 @@ def main():
         "audit": validation["passed"],
         "behavior_coverage": coverage["passed"],
         "independent_sql": receipts["independent_sql_agrees"],
-        "seed_formats": not any(manifest["seed_format_mismatches"].values()),
+        "system_identifier_formats": not any(manifest["seed_format_mismatches"].values()),
         "users_indistinguishable": fidelity["users"]["passed"],
         "orders_indistinguishable": fidelity["orders"]["passed"],
         "population_realistic": population["passed"],
+        "identities_unique_and_realistic": identities["passed"],
         "blind_judge": blind["this_release"]["mean_accuracy"] <= JUDGE_MAX_ACCURACY,
+        "identity_judge": identity_review["this_release"]["generated_flag_rate"]
+        <= IDENTITY_MAX_FLAG_RATE
+        and identity_review["this_release"]["control_flag_rate"] >= IDENTITY_MIN_CONTROL_RATE,
     }
     save(out / "gates.json", gates)
     print(json.dumps(gates, indent=2))
