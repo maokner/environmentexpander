@@ -11,7 +11,7 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from expander.customer_identity import DOMAINS, EMAIL, placeholder_domain
+from expander.customer_identity import EMAIL, placeholder_domain
 from expander.database import connect, inspect
 from expander.engine import build, dump
 from expander.recipe import starter
@@ -85,37 +85,8 @@ def prepare(checkout, root, domain, records):
     recipe.max_attempts = 6
     customers = next(e for e in recipe.entities if e.table == "customers")
     customers.target_count += records
-    for field in ("first_name", "last_name", "email"):
-        customers.generators[field] = Generator(
-            kind="model",
-            unique=field == "email",
-            value_format="email" if field == "email" else "none",
-        )
-    customers.generation_groups = [
-        GenerationGroup(mode="sample", sampling="coverage", fields=["city", "state", "zip"]),
-        GenerationGroup(
-            fields=["first_name", "last_name", "email"],
-            guidance="Create varied fictional full names and name-derived emails. "
-            "No example.com/org/net or other placeholder domains. Use multiple name-derived "
-            f"formats and varied providers from {list(DOMAINS)}. Do not reuse seed identities.",
-            axes={
-                "email_style": [
-                    "first.last",
-                    "first_last",
-                    "flast",
-                    "first-last",
-                    "last.first",
-                    "firstlast",
-                ],
-                "identity": [
-                    "invent a fresh full name",
-                    "avoid common repeated model names",
-                    "choose a different surname from recent customers",
-                    "vary first-name length",
-                ],
-            },
-        ),
-    ]
+    # Names, emails and addresses come from the starter's person generator, which draws
+    # unique real-world identities from the reviewed vocabularies.
     customers.diversity = [
         DiversityTarget(fields=["first_name", "last_name"], unique=True, min_novel_fraction=1),
         DiversityTarget(fields=["email"], unique=True, min_novel_fraction=1),

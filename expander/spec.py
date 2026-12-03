@@ -9,6 +9,12 @@ from .coverage import SqliteBehavior
 from .hidden_rules import HiddenRule
 
 MAX_ADDED_ROWS = 100_000
+PATTERN_CLASSES = {
+    "#": "0123456789",
+    "?": "abcdefghijklmnopqrstuvwxyz",
+    "!": "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "%": "abcdefghijklmnopqrstuvwxyz0123456789",
+}
 # Placeholders in a derived text template: {name} or {name|filter}.
 TEMPLATE_FIELD = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)(?:\|(lower|upper|slug))?\}")
 CONTEXT_KINDS = {
@@ -126,6 +132,7 @@ class Generator(Model):
         "pattern",
         "lookup",
         "conditional",
+        "person",
     ] = "sample"
     min: float = 0
     max: float = 100
@@ -133,6 +140,8 @@ class Generator(Model):
     weights: list[float] = Field(default_factory=list)
     sampling: Literal["frequency", "coverage"] = "frequency"
     prefix: str = ""
+    # Sequence keys with a prefix continue the seed's numbering, zero-padded to this width.
+    width: int = Field(default=0, ge=0, le=30)
     target_table: str | None = None
     target_field: str | None = None
     unique: bool = False
@@ -143,13 +152,39 @@ class Generator(Model):
     inputs: list[str] = Field(default_factory=list)
     # Derived text: placeholders name the inputs, with an optional lower, upper or slug filter.
     template: str = Field(default="", max_length=500)
-    # Pattern values replace each "#" with a random digit, e.g. "555-8##-####".
+    # Pattern values replace each "#" with a random digit, e.g. "555-8##-####", each "?"
+    # with a lowercase letter, each "!" with an uppercase letter and each "%" with a
+    # lowercase letter or digit.
     pattern: str = Field(default="", max_length=100)
     # Lookups follow declared single-column foreign keys from this row, hop by hop,
     # and read target_field from the last row reached.
     via: list[str] = Field(default_factory=list, max_length=5)
     # Conditional choices: weights per matching case of the inputs, else the default weights.
     cases: list[ConditionalCase] = Field(default_factory=list, max_length=50)
+    # Sampled ISO dates and datetimes move by up to this many days, within the seed's
+    # range, so new rows keep the seed's distribution without reusing its exact dates.
+    jitter_days: int = Field(default=0, ge=0, le=3650)
+    # Sampled numbers move by a normal amount with this fraction of the seed's standard
+    # deviation, inside the seed's range, rounded to ``precision`` decimal places.
+    noise: float = Field(default=0, ge=0, le=1)
+    # Person fields share one realistic identity per row: a unique full name, a unique
+    # email at a real provider and a real US address, from the reviewed vocabularies.
+    role: Literal[
+        "",
+        "first_name",
+        "last_name",
+        "full_name",
+        "email",
+        "phone",
+        "address1",
+        "address2",
+        "street_address",
+        "city",
+        "state",
+        "zip",
+        "country",
+        "birth_date",
+    ] = ""
     guidance: str = ""
     start: str = "2026-01-01"
     days: int = Field(default=365, ge=0, le=36500)
@@ -210,9 +245,15 @@ class Generator(Model):
         elif self.template:
             raise ValueError("Only format-derived generators take a template")
         if (self.kind == "pattern") != bool(self.pattern) or (
-            self.pattern and "#" not in self.pattern
+            self.pattern and not set(self.pattern) & set(PATTERN_CLASSES)
         ):
-            raise ValueError("Pattern generators need a pattern with at least one # digit")
+            raise ValueError("Pattern generators need a pattern with at least one # ? ! or %")
+        if (self.kind == "person") != bool(self.role):
+            raise ValueError("Person generators, and only they, take a role")
+        if (self.jitter_days or self.noise) and self.kind != "sample":
+            raise ValueError("Only sample generators jitter dates or add noise")
+        if self.width and not (self.kind == "sequence" and self.prefix):
+            raise ValueError("Only prefixed sequences take a width")
         if self.kind == "lookup" and not (self.via and self.target_field):
             raise ValueError("Lookup generators need foreign-key hops and a target field")
         if self.via and self.kind != "lookup":
@@ -236,9 +277,14 @@ class GenerationGroup(Model):
     # Also require the seed row's owner, identified by these owner-key fields, to have as
     # many children as this candidate's parent will have (whole-history templates).
     match_siblings: list[str] = Field(default_factory=list)
+    # Move every ISO date and datetime in a sampled row by one shared offset of up to this
+    # many days, so the row keeps its internal order without copying the seed's dates.
+    jitter_days: int = Field(default=0, ge=0, le=3650)
 
     @model_validator(mode="after")
     def complete(self):
+        if self.jitter_days and self.mode != "sample":
+            raise ValueError("Only sample groups jitter dates")
         if self.match_siblings and (self.mode != "sample" or not self.match):
             raise ValueError("Sibling matching extends a matched sample group")
         if len(set(self.fields)) != len(self.fields):

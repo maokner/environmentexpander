@@ -12,15 +12,43 @@ from .diversity_policy import DiversityPolicy
 from .record_generation import (
     derive_fields,
     find_in,
+    follow,
     foreign_key_path,
     generate_group,
     lookup_fields,
     parent_context,
     validate_formats,
 )
+from .seed_profile import parse_temporal, shift_temporal, temporal_key
+from .spec import PATTERN_CLASSES
 
 
-def generate_value(db, table, column, gen, index, rng, texts=None, sequence_offset=0):
+def next_key(db, table, field, gen, offset, state):
+    """Continue the seed's prefix-and-number keys with no gaps, such as C1004 after C1003."""
+    prefix = gen.prefix
+    number = state.get((table, field))
+    if number is None:
+        number = 0
+        for (value,) in db.execute(f"SELECT {q(field)} FROM {q(table)}"):
+            if isinstance(value, str) and value.startswith(prefix):
+                rest = value[len(prefix) :]
+                if rest.isascii() and rest.isdigit():
+                    number = max(number, int(rest))
+
+    def key(n):
+        return f"{prefix}{n:0{gen.width}d}"
+
+    while db.execute(
+        f"SELECT 1 FROM {q(table)} WHERE {q(field)} = ? LIMIT 1", (key(number + 1),)
+    ).fetchone():
+        number += 1
+    state[(table, field)] = number
+    return key(number + 1 + offset)
+
+
+def generate_value(
+    db, table, column, gen, index, rng, texts=None, sequence_offset=0, key_state=None
+):
     kind = gen.kind
     if kind == "sequence":
         if "INT" in column["type"].upper():
@@ -32,7 +60,8 @@ def generate_value(db, table, column, gen, index, rng, texts=None, sequence_offs
         ):
             maximum = db.execute(f"SELECT max({q(column['name'])}) FROM {q(table)}").fetchone()[0]
             return float(maximum or 0) + 1 + sequence_offset
-        return f"{gen.prefix}{index}"
+        state = {} if key_state is None else key_state
+        return next_key(db, table, column["name"], gen, sequence_offset, state)
     if kind == "integer":
         return rng.randint(int(gen.min), int(gen.max))
     if kind == "number":
@@ -48,7 +77,14 @@ def generate_value(db, table, column, gen, index, rng, texts=None, sequence_offs
             date.fromisoformat(gen.start) + timedelta(days=rng.randint(0, gen.days))
         ).isoformat()
     if kind == "pattern":
-        return "".join(str(rng.randrange(10)) if ch == "#" else ch for ch in gen.pattern)
+        return "".join(
+            str(rng.randrange(10))
+            if ch == "#"
+            else rng.choice(PATTERN_CLASSES[ch])
+            if ch in PATTERN_CLASSES
+            else ch
+            for ch in gen.pattern
+        )
     if kind == "text":
         return texts.pop(0)
     target, field = (
@@ -127,7 +163,8 @@ class RowSampler:
             field: (
                 gen.values.copy()
                 if gen.kind == "choice"
-                else [v for v in source_values[field] if v is not None]
+                # Keep nulls, so a nullable column keeps the seed's share of missing values.
+                else list(source_values[field])
             )
             for field, gen in entity.generators.items()
             if gen.kind == "sample" or (gen.kind == "choice" and gen.sampling == "coverage")
@@ -189,6 +226,52 @@ class RowSampler:
         }
         self.matched_decks = {}
         self.diversity = DiversityPolicy(entity, source_rows, entity.target_count - table["count"])
+        self.key_state = {}
+        # Seed date range per field, so jittered dates stay inside it.
+        self.date_bounds = {}
+        for field, values in source_values.items():
+            days = [d for d in map(parse_temporal, values) if d is not None]
+            if days:
+                self.date_bounds[field] = (min(days), max(days))
+        # Range, spread and integrality of numeric seed fields, for noise.
+        self.number_bounds = {}
+        for field, gen in entity.generators.items():
+            numbers = [
+                v
+                for v in source_values[field]
+                if isinstance(v, (int, float)) and not isinstance(v, bool)
+            ]
+            if gen.noise and len(numbers) > 1:
+                mean = sum(numbers) / len(numbers)
+                spread = (sum((v - mean) ** 2 for v in numbers) / (len(numbers) - 1)) ** 0.5
+                integral = all(isinstance(v, int) for v in numbers)
+                self.number_bounds[field] = (min(numbers), max(numbers), spread, integral)
+        # Date orders that hold in every seed row, such as a bill after its account opens.
+        self.orders = [
+            (
+                order["field"],
+                order["after"],
+                foreign_key_path(db, entity.table, order["via"]) if order["via"] else None,
+            )
+            for order in table.get("profile", {}).get("temporal_orders", [])
+            if order["field"] in entity.generators
+        ]
+        roles = {f: g.role for f, g in entity.generators.items() if g.kind == "person"}
+        self.people = None
+        if roles:
+            from .people import PersonFactory
+            from .retail_generation import reviewed_vocabulary
+
+            existing = {
+                f: [row[0] for row in db.execute(f"SELECT {q(f)} FROM {q(entity.table)}")]
+                for f in roles
+            }
+            self.people = PersonFactory(
+                roles,
+                existing,
+                reviewed_vocabulary("identity"),
+                reviewed_vocabulary("geography"),
+            )
 
     def propose(self, slots, attempts, last_error, bound=None, sequence_offset=0):
         db, table, entity = self.db, self.table, self.entity
@@ -219,10 +302,12 @@ class RowSampler:
                             table["count"] + attempts + sequence_offset + offset,
                             rng,
                             sequence_offset=sequence_offset + offset,
+                            key_state=self.key_state,
                         )
                     )
                     for f, g in entity.generators.items()
-                    if g.kind not in {"text", "model", "derived", "conditional", "bound", "lookup"}
+                    if g.kind
+                    not in {"text", "model", "derived", "conditional", "bound", "lookup", "person"}
                     and f not in self.grouped_fields
                 }
             )
@@ -265,6 +350,7 @@ class RowSampler:
                 if group.mode == "sample" and group.match:
                     candidate.update(self.matched_sample(index, group, candidate))
             candidate.pop("@siblings", None)
+            self.vary(candidate)
             for reference in self.references:
                 candidate.update(reference.sample(candidate, rng))
         for group in entity.generation_groups:
@@ -323,6 +409,74 @@ class RowSampler:
                 row[field] = value
         return candidates
 
+    def vary(self, candidate):
+        """Give the row its own person and move copied seed dates, so no row repeats the seed."""
+        if self.people is not None:
+            person = self.people.person(self.rng)
+            for field, gen in self.entity.generators.items():
+                if gen.kind == "person":
+                    missing = self.people.null_share.get(field, 0)
+                    candidate[field] = (
+                        None if missing and self.rng.random() < missing else person[gen.role]
+                    )
+        for group in self.entity.generation_groups:
+            if group.mode == "sample" and group.jitter_days:
+                self.jitter(candidate, group.fields, group.jitter_days)
+        for field, gen in self.entity.generators.items():
+            if gen.jitter_days and field in candidate:
+                self.jitter(candidate, [field], gen.jitter_days)
+            if gen.noise and field in self.number_bounds:
+                candidate[field] = self.smooth(field, gen, candidate.get(field))
+
+    def smooth(self, field, gen, value):
+        """A nearby value instead of the seed's own, as in a kernel density estimate."""
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            return value
+        low, high, spread, integral = self.number_bounds[field]
+        moved = value + self.rng.gauss(0, gen.noise * spread)
+        for _ in range(2):
+            moved = low + (low - moved) if moved < low else moved
+            moved = high - (moved - high) if moved > high else moved
+        moved = min(high, max(low, moved))
+        return round(moved) if integral else round(moved, gen.precision)
+
+    def jitter(self, candidate, fields, days):
+        """Move every date among ``fields`` by one offset that keeps each inside its seed range."""
+        dated = {}
+        for field in fields:
+            day = parse_temporal(candidate.get(field))
+            if day is not None and field in self.date_bounds:
+                dated[field] = day
+        if not dated:
+            return
+        low = max([-days] + [(self.date_bounds[f][0] - d).days for f, d in dated.items()])
+        high = min([days] + [(self.date_bounds[f][1] - d).days for f, d in dated.items()])
+        if low > high:
+            return
+        offset = self.rng.randint(low, high)
+        for field in dated:
+            candidate[field] = shift_temporal(candidate[field], offset)
+
+    def check_orders(self, candidate):
+        if not self.orders:
+            return
+        staged = self.bundle.rows if self.bundle is not None else None
+        find = find_in(self.db, staged)
+        for field, after, path in self.orders:
+            value = temporal_key(candidate.get(field))
+            if value is None:
+                continue
+            if path is None:
+                other = candidate.get(after)
+            else:
+                try:
+                    other = follow(path, candidate, find, f"{self.entity.table}.{field}")[after]
+                except ValueError:
+                    continue
+            other = temporal_key(other)
+            if other is not None and value < other:
+                raise ValueError(f"{self.entity.table}.{field} precedes {after}, unlike the seed")
+
     def matched_sample(self, index, group, candidate):
         """Sample a whole seed row whose matched fields equal this candidate's bound values."""
         siblings = candidate.get("@siblings") if group.match_siblings else None
@@ -365,6 +519,7 @@ class RowSampler:
 
     def insert(self, candidate, returning=False):
         validate_formats(candidate, self.entity)
+        self.check_orders(candidate)
         for name, gen in self.entity.generators.items():
             if gen.kind in {"text", "model"} and gen.unique:
                 value = normalized(candidate[name])

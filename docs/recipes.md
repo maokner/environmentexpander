@@ -39,15 +39,40 @@ For overlapping keys, the starter gives wider keys priority and SQLite still che
 
 | Kind | Settings | Behavior |
 | --- | --- | --- |
-| `sequence` | `prefix` for text | Integer fields use the current maximum plus one; other fields use prefix plus attempt index. |
+| `sequence` | `prefix`, `width` for text | Integer fields use the current maximum plus one. Text fields continue the largest `prefix` plus number already in the table, zero-padded to `width`, with no gaps. |
 | `integer` | `min`, `max` | Seeded uniform inclusive integer bounds. |
 | `number` | `min`, `max` | Seeded uniform values rounded to two decimal places. |
 | `choice` | `values` | Seeded choice from a nonempty list. |
-| `sample` | None | Shuffle nonnull seed values and consume them without replacement, restarting after each complete cycle. |
+| `sample` | `jitter_days` | Shuffle seed values, nulls included, and consume them without replacement, restarting after each complete cycle. With `jitter_days`, ISO dates and datetimes move by up to that many days, inside the seed's range, keeping their format. |
 | `reference` | `target_table`, `target_field` | Sample a nonnull value from a referenced table. |
 | `date` | `start`, `days` | ISO date sampled from the inclusive range starting at `start`. |
 | `text` | `guidance`, `unique` | Generate text through the selected model in batches of at most `batch_size`; optionally reject blank or repeated values. |
 | `conditional` | `values`, `weights`, `inputs`, `cases` | Weighted choice whose weights depend on other values in the same row; see [hidden rules](#planted-hidden-rules). |
+| `pattern` | `pattern` | `#` becomes a digit, `?` a lowercase letter, `!` an uppercase letter and `%` a lowercase letter or digit. |
+| `lookup` | `via`, `target_field` | Copy a field from the row reached through declared foreign keys; see [lookups](#nested-bundles-lookups-and-formatted-text). |
+| `person` | `role` | One realistic US person per row, shared by every person field; see [people](#people). |
+
+### The starter recipe
+
+The starter recipe is measured from the seed, so a first build looks like the seed without any setup.
+
+- Text keys continue the seed's scheme.
+  Keys made of one shared prefix and a number continue the numbering, and keys of one length get a character-class `pattern` when at least five seed keys show it.
+- A column equal to a parent column through a declared foreign key in every seed row becomes a `lookup`, such as an invoice's billing address.
+- Date columns become `sample` with `jitter_days` set to twice the seed's average gap between distinct dates, at most a year.
+- Tables with an email, or a first and a last name, get `person` fields by column name.
+  Address fields get US addresses only when at least 90% of the seed's countries or states are in the US.
+  Elsewhere, the address fields form one sample group, so city, region and postal code agree.
+
+Dates that keep an order in every seed row, within the row or against the parent row, keep it in generated rows; candidates that break the order are rejected and retried.
+
+### People
+
+`person` fields draw from `recipes/retail-identity-vocabulary.json` and `recipes/retail-geography-vocabulary.json`, which were drafted by the model and reviewed.
+Full names are unique and differ from every existing name, and emails are unique, at real providers, in common formats.
+Addresses are unique and use real cities, ZIP codes and area codes.
+Formats follow the seed: phone layout, state codes or names, ZIP+4 and the country spelling.
+Roles are `first_name`, `last_name`, `full_name`, `email`, `phone`, `address1`, `address2`, `street_address`, `city`, `state`, `zip`, `country` and `birth_date`.
 
 The starter recipe does not infer numeric bounds or enums from a few observations.
 Sampling reads only the original seed, so early generated values cannot become disproportionately common through repeated resampling.
@@ -173,7 +198,7 @@ A count policy with `"each": "<reference id>"` creates exactly one child for eac
 That child's `target_count` must be `null`, because the planner resolves it from the generated parents.
 The resolved counts appear in the report as `resolved_target_counts`.
 
-The `pattern` generator replaces each `#` with a random digit, for example `"555-8##-####"`.
+The `pattern` generator replaces each `#` with a random digit, for example `"555-8##-####"`, and also takes the `?`, `!` and `%` classes.
 The `lookup` generator follows declared foreign keys named in `via` and reads `target_field` from the last row reached.
 For example, `{"kind": "lookup", "via": ["line_id", "plan_id"], "target_field": "price_per_month"}` prices a charge from the line's plan.
 Each hop must be one declared foreign key.
@@ -186,6 +211,7 @@ An entity's `context` holds values computed for each candidate and available to 
 A sample generation group with `match` samples only seed rows whose field equals the candidate's bound field, such as the seed bill at the same list position.
 Add `match_siblings` with the owner key fields to also require that the seed owner had as many children as the new parent will have.
 This copies whole histories, so a customer with three bills gets the status sequence of a seed customer with three bills.
+Set `jitter_days` on a sample group to move every date in the copied row by one shared offset, so the row keeps its internal order without repeating the seed's dates.
 
 The audit recomputes every lookup and derived field from the persisted rows and reports stale values under `joined.derived_fields`.
 Bundle-scope references are also checked against each row's root bundle.
@@ -285,6 +311,19 @@ The generator also compares original records and requested final counts, catchin
 Each table's report includes per-field generated counts, distinct counts, distinct fractions, fractions absent from the seed, and largest-value shares.
 Text comparisons use the same normalization as uniqueness checks.
 These metrics describe accepted candidates and do not prove semantic variety or correct correlations.
+
+Every build then runs the realism audit in `expander/realism.py`, reported as `realism`, and fails if any check fails.
+For each grown table it checks the generated rows against the seed:
+
+- Text keys match the seed's key scheme, and no generated key equals a key of another table unless the seed's keys already overlap.
+- No text value starts with `expanded-` or is an email at a placeholder domain.
+- At most half of the generated rows equal a seed row on their free fields, when there are at least four.
+  Free fields exclude keys, foreign keys and fields whose values the recipe states, such as choices, lookups and derived values.
+- Free fields whose seed values are mostly unique, with at least 20 distinct values, reuse seed values in at most half of the new rows.
+- Nullable free fields keep the seed's share of nulls, within three standard errors plus two points.
+- Copied parent fields measured in the seed hold in at least 99.9% of generated rows.
+- Seed date orders hold in every generated row, and date fields have at least half the seed's variety, given the seed's date range.
+- People have unique full names and emails that differ from the seed's.
 
 Semantic findings are reported separately from `hard_pass`.
 A successful package means its hard checks passed, not that semantic reviewers found no concerns.

@@ -113,6 +113,9 @@ def inspect(path):
             )
         if not tables:
             raise ValueError("Database contains no tables")
+        from .seed_profile import profile
+
+        profile(db, tables, quote)
         return {
             "tables": tables,
             "constraints": "SQLite NOT NULL, UNIQUE, CHECK, and foreign keys remain enforced. Generated columns and triggers are preserved.",

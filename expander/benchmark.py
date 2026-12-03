@@ -14,8 +14,8 @@ from typing import Literal
 
 from . import model_cli
 from .benchmark_quality import quality_report
-from .database import connect, inspect
-from .engine import build, dump
+from .database import inspect
+from .engine import dump
 from .ptc.program import execute
 from .recipe import starter
 from .retail_generation import cents, generate_retail
@@ -179,15 +179,10 @@ def prepare(checkout, destination, seed=0):
             entity.target_count = 1000
             entity.generators["id"] = Generator(kind="sequence", prefix="expanded-user-")
     dump(source / "recipe.json", recipe.model_dump())
-    built = build(source, recipe, root / "expansion", allow_model=False)
-    expanded = copy.deepcopy(original)
-    database = root / "expansion" / built["id"] / "clean.sqlite"
-    with connect(database, True) as db:
-        generated = [
-            (row["id"], json.loads(row["payload"]))
-            for row in db.execute("SELECT * FROM users")
-            if row["id"] not in original["users"]
-        ]
+    # The engine would only allocate keys here and fill payloads with copies of seed
+    # records; generate_retail writes the real records, so allocate the keys directly.
+    added = 1000 - len(original["users"])
+    generated = [(f"expanded-user-{i}", None) for i in range(1, added + 1)]
     expanded, generation = generate_retail(original, [key for key, _ in generated], seed=seed)
     generation["behavior_probes"] = probe_tools(env, original, expanded)
     if generation["behavior_probes"]["failures"]:
@@ -241,7 +236,7 @@ def prepare(checkout, destination, seed=0):
             "original": data_metrics(original),
             "expanded": data_metrics(expanded),
             "original_records_preserved": preserved,
-            "expansion_report": built["report"],
+            "key_allocation": "Direct; generate_retail writes every record.",
             "method": generation["method"],
             "generator_version": generation["version"],
             "seed": seed,

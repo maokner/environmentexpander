@@ -1,27 +1,141 @@
 """Schema-derived starter recipes and optional model recommendations."""
 
 import json
+import os
+import re
 
 from . import model_cli
 from .database import foreign_key_groups
 from .rules import validate_references
-from .spec import MAX_ADDED_ROWS, TEMPLATES, Entity, Generator, Recipe, Rule
+from .spec import MAX_ADDED_ROWS, TEMPLATES, Entity, GenerationGroup, Generator, Recipe, Rule
+
+ROLE_NAMES = {
+    "first_name": {"firstname", "fname", "givenname", "first"},
+    "last_name": {"lastname", "lname", "surname", "familyname", "last"},
+    "full_name": {"name", "fullname", "customername", "guestname", "contactname", "holdername"},
+    "email": {"email", "emailaddress", "mail", "contactemail"},
+    "phone": {"phone", "phonenumber", "mobile", "telephone", "cellphone", "contactphone"},
+    "address1": {"address1", "addressline1", "street1", "streetaddress1"},
+    "address2": {"address2", "addressline2", "street2", "apt", "suite", "unit"},
+    "street_address": {"address", "streetaddress", "street", "homeaddress", "mailingaddress"},
+    "city": {"city", "town"},
+    "state": {"state", "province", "stateprovince", "statecode"},
+    "zip": {"zip", "zipcode", "postalcode", "postcode"},
+    "country": {"country"},
+    "birth_date": {"birthdate", "dob", "dateofbirth", "birthday"},
+}
+ADDRESS_ROLES = {"address1", "address2", "street_address", "city", "state", "zip", "country"}
+
+
+def column_role(name):
+    key = re.sub(r"[^a-z0-9]", "", name.lower())
+    return next((role for role, names in ROLE_NAMES.items() if key in names), None)
+
+
+def person_roles(table):
+    """Person fields of a table that describes people, or nothing.
+
+    A table describes people when it has an email or a first and last name. Address fields
+    get US addresses only when the seed's people live in the US; elsewhere they stay coherent
+    seed samples.
+    """
+    roles = {}
+    for column in table["columns"]:
+        role = column_role(column["name"])
+        if role and not column["hidden"] and role not in roles.values():
+            roles[column["name"]] = role
+    present = set(roles.values())
+    if not ("email" in present or {"first_name", "last_name"} <= present):
+        return {}, False
+    facts = table.get("profile", {}).get("columns", {})
+    shares = {
+        roles[name]: facts[name]["us_place_share"]
+        for name in roles
+        if "us_place_share" in facts.get(name, {})
+    }
+    placed = [r for r in ("country", "state") if r in roles.values()]
+    us = not placed or shares.get(placed[0], 0) >= 0.9
+    if not us:
+        roles = {f: r for f, r in roles.items() if r not in ADDRESS_ROLES}
+    return roles, us
+
+
+def key_generator(table, column):
+    if "INT" in column["type"].upper():
+        return Generator(kind="sequence")
+    facts = table.get("profile", {}).get("columns", {}).get(column["name"], {})
+    scheme = facts.get("key_scheme")
+    if scheme and "prefix" in scheme:
+        return Generator(kind="sequence", prefix=scheme["prefix"], width=scheme["width"])
+    if scheme:
+        return Generator(kind="pattern", pattern=scheme["pattern"], unique=True)
+    values = [r.get(column["name"]) for r in table["samples"] if r.get(column["name"])]
+    shared = os.path.commonprefix([str(v) for v in values]) if values else ""
+    shared = re.match(r"[^0-9]*", shared).group(0)
+    return Generator(kind="sequence", prefix=shared or f"{table['name'].lower()}-")
+
+
+# Seed values this varied are not repeated verbatim: numbers get noise and prose is new text.
+MIN_VARIED_DISTINCT = 20
+MIN_VARIED_RATIO = 0.5
+# Prose: most values have a space and they are about a short sentence long on average.
+MIN_PROSE_SHARE = 0.5
+MIN_PROSE_LENGTH = 12
+
+
+def free_generator(facts, column):
+    distinct = facts.get("distinct", 0)
+    present = column.get("non_null_count") or 0
+    varied = distinct >= MIN_VARIED_DISTINCT and distinct >= MIN_VARIED_RATIO * present
+    if varied and "numeric" in facts:
+        # Silverman's rule of thumb for a kernel bandwidth, as a fraction of the spread.
+        return Generator(
+            noise=round(min(1, 1.06 * present ** (-1 / 5)), 3),
+            precision=0 if facts["numeric"]["integral"] else facts["numeric"]["decimals"],
+        )
+    if (
+        varied
+        and facts.get("prose", 0) >= MIN_PROSE_SHARE
+        and facts.get("mean_length", 0) >= MIN_PROSE_LENGTH
+    ):
+        return Generator(
+            kind="text",
+            unique=distinct >= 0.9 * present,
+            guidance="Write new values in the style, length and vocabulary of the seed values, "
+            "consistent with the rest of the row.",
+        )
+    return Generator()
 
 
 def starter(schema):
     entities, rules = [], []
     for table in schema["tables"]:
         generators = {}
+        profile = table.get("profile", {})
+        facts = profile.get("columns", {})
+        copies = {c["field"]: c for c in profile.get("copied_fields", [])}
+        roles, us = person_roles(table)
         for col in table["columns"]:
             if col["hidden"]:
                 continue
             name = col["name"]
-            if col["pk"] or col.get("unique"):
-                generators[name] = Generator(kind="sequence", prefix=f"expanded-{name}-")
+            dated = facts.get(name, {}).get("temporal")
+            if name in roles:
+                generators[name] = Generator(kind="person", role=roles[name])
+            elif col["pk"] or col.get("unique"):
+                generators[name] = key_generator(table, col)
             elif col.get("non_null_count") == 0 and not col["notnull"]:
                 generators[name] = Generator(kind="choice", values=[None])
+            elif name in copies:
+                generators[name] = Generator(
+                    kind="lookup",
+                    via=copies[name]["via"],
+                    target_field=copies[name]["target_field"],
+                )
+            elif dated and dated["distinct"] > 1:
+                generators[name] = Generator(jitter_days=dated["jitter_days"])
             else:
-                generators[name] = Generator()
+                generators[name] = free_generator(facts.get(name, {}), col)
         groups = sorted(foreign_key_groups(table), key=len, reverse=True)
         bound = set()
         for group in groups:
@@ -49,8 +163,25 @@ def starter(schema):
                         confirmed=True,
                     )
                 )
+        generation_groups = []
+        if roles and not us:
+            # People abroad keep a whole seed address, so city, region and postal code agree.
+            address = [
+                c["name"]
+                for c in table["columns"]
+                if column_role(c["name"]) in ADDRESS_ROLES
+                and generators.get(c["name"], Generator(kind="person", role="city")).kind
+                == "sample"
+            ]
+            if len(address) > 1:
+                generation_groups.append(GenerationGroup(mode="sample", fields=address))
         entities.append(
-            Entity(table=table["name"], target_count=table["count"], generators=generators)
+            Entity(
+                table=table["name"],
+                target_count=table["count"],
+                generators=generators,
+                generation_groups=generation_groups,
+            )
         )
     return Recipe(entities=entities, rules=rules)
 
@@ -76,7 +207,26 @@ Do not invent domain requirements or turn typical characteristics into universal
 Plausibility guidance should flag contradictions, not missing optional details or preferred wording.
 Never infer a hard bound from observed sample extrema. Mark every new rule confirmed=false,
 source=documented or inferred, and cite its evidence. Do not claim schema evidence unless present.
-Generation settings may use sample, sequence, integer, number, choice, reference, text, date, model, derived.
+Generation settings may use sample, sequence, integer, number, choice, reference, text, date, model,
+derived, pattern, lookup, conditional and person.
+The starter is measured from the seed. Keep its key, lookup, person and jitter_days settings unless
+the docs contradict them:
+- sequence keys with a prefix continue the seed's numbering (C1004 after C1003); never invent prefixes.
+- lookup copies a parent field through foreign-key hops (via) where the seed always copies it,
+  such as a billing address equal to the customer's address.
+- person fields (role first_name, last_name, full_name, email, phone, address1, address2,
+  street_address, city, state, zip, country, birth_date) share one realistic identity per row:
+  a unique real-world name, a unique email at a real provider and a real US address and ZIP code.
+  Use person for people's identities instead of text or model generators.
+- jitter_days on sample fields and sample groups moves copied seed dates so new rows do not reuse
+  the seed's exact dates; one offset per group keeps the dates within a row in order.
+- pattern uses # for a digit, ? for a lowercase letter, ! for an uppercase letter and % for a
+  lowercase letter or digit.
+Every build must pass a realism audit: keys follow the seed's scheme and never name another
+table's record, no placeholder values (expanded-, example.com), at most half of new rows copy a
+seed row on their free fields, mostly unique seed values are not reused, nullable fields keep
+the seed's null share, copied parent fields and seed date orders hold, dates vary, and people
+have unique names and emails.
 Use kind=derived with operation=sum/product/difference and inputs naming same-row numeric fields
 for arithmetic, rather than asking the model to calculate totals.
 Set precision (0-12, default 2) on number/derived generators to match the documented units;

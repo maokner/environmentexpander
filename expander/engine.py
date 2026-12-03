@@ -17,6 +17,8 @@ from .database import quote as q
 from .diversity import distribution
 from .diversity_policy import DiversityPolicy
 from .hidden_rules import audit_hidden_rules, clause_table
+from .realism import failures as realism_failures
+from .realism import realism_audit
 from .relational import Ownership, ReferencePool
 from .row_generation import RowSampler
 from .rules import audit, validate_references
@@ -179,6 +181,10 @@ def build(source, recipe, output_root, allow_model=True, cache_dir=None, progres
             "generation_cache.py",
             "coverage.py",
             "hidden_rules.py",
+            "seed_profile.py",
+            "people.py",
+            "places.py",
+            "realism.py",
         )
     }
     schema = inspect(Path(source) / "seed.sqlite")
@@ -353,6 +359,11 @@ def build(source, recipe, output_root, allow_model=True, cache_dir=None, progres
                     if not result["passed"]
                 ]
                 raise ValueError("Reviewed hidden rules failed: " + " | ".join(details))
+            realism = realism_audit(db, seed_db, schema, recipe)
+            if not realism["passed"]:
+                raise ValueError(
+                    "Realism audit failed: " + ", ".join(realism_failures(realism)[:12])
+                )
             reviews = []
             for rule in rules:
                 if rule.template == "plausibility":
@@ -418,13 +429,14 @@ def build(source, recipe, output_root, allow_model=True, cache_dir=None, progres
             )
         report = {
             "status": "complete",
-            "generator_version": 5,
+            "generator_version": 6,
             "generator_source_hashes": generator_hashes,
             "tables": stats,
             "bundles": bundle_stats,
             "joined_audit": final_joined,
             "coverage": coverage,
             "hidden_rules": hidden,
+            "realism": realism,
             "agent_files": ["clean.sqlite", "messy.sqlite", "docs.md", "tools.json"],
             "private_files": ["hidden_rules.json", "recipe.json", "report.json", "manifest.json"]
             if recipe.hidden_rules
