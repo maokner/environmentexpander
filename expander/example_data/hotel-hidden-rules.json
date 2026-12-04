@@ -10,7 +10,7 @@
   "entities": [
     {
       "table": "bookings",
-      "target_count": 4000,
+      "target_count": 2461,
       "generators": {
         "id": {
           "kind": "sequence",
@@ -37,76 +37,78 @@
           "days": 365
         },
         "guest_id": {
-          "kind": "reference",
-          "min": 0.0,
-          "max": 100.0,
-          "values": [],
-          "weights": [],
-          "sampling": "frequency",
-          "prefix": "",
-          "target_table": "guests",
-          "target_field": "id",
-          "unique": false,
-          "value_format": "none",
-          "reference_scope": "all",
-          "precision": 2,
-          "operation": "sum",
-          "inputs": [],
-          "template": "",
-          "pattern": "",
-          "via": [],
-          "cases": [],
-          "guidance": "",
-          "start": "2026-01-01",
-          "days": 365
+          "kind": "bound"
         },
         "hotel_id": {
-          "kind": "reference",
-          "min": 0.0,
-          "max": 100.0,
-          "values": [],
-          "weights": [],
-          "sampling": "frequency",
-          "prefix": "",
-          "target_table": "hotels",
-          "target_field": "id",
-          "unique": false,
-          "value_format": "none",
-          "reference_scope": "all",
-          "precision": 2,
-          "operation": "sum",
-          "inputs": [],
-          "template": "",
-          "pattern": "",
-          "via": [],
-          "cases": [],
-          "guidance": "",
-          "start": "2026-01-01",
-          "days": 365
+          "kind": "bound"
         },
         "nights": {
-          "kind": "integer",
-          "min": 1.0,
-          "max": 7.0,
-          "values": [],
-          "weights": [],
-          "sampling": "frequency",
-          "prefix": "",
-          "target_table": null,
-          "target_field": null,
-          "unique": false,
-          "value_format": "none",
-          "reference_scope": "all",
-          "precision": 2,
-          "operation": "sum",
-          "inputs": [],
-          "template": "",
-          "pattern": "",
-          "via": [],
-          "cases": [],
-          "guidance": "",
-          "start": "2026-01-01",
-          "days": 365
+          "kind": "conditional",
+          "inputs": [
+            "guest_party"
+          ],
+          "values": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "weights": [
+            30,
+            33,
+            17,
+            10,
+            5,
+            3,
+            2
+          ],
+          "cases": [
+            {
+              "when": {
+                "guest_party": "business"
+              },
+              "weights": [
+                38,
+                32,
+                16,
+                8,
+                3,
+                2,
+                1
+              ]
+            },
+            {
+              "when": {
+                "guest_party": "couple"
+              },
+              "weights": [
+                22,
+                35,
+                20,
+                12,
+                6,
+                3,
+                2
+              ]
+            },
+            {
+              "when": {
+                "guest_party": "family"
+              },
+              "weights": [
+                12,
+                25,
+                22,
+                18,
+                12,
+                7,
+                4
+              ]
+            }
+          ]
         },
         "status": {
           "kind": "conditional",
@@ -154,55 +156,78 @@
         },
         "room_upgraded": {
           "kind": "conditional",
-          "min": 0.0,
-          "max": 100.0,
+          "inputs": [
+            "status",
+            "guest_party",
+            "guest_loyalty"
+          ],
           "values": [
             0,
             1
           ],
           "weights": [
-            92.0,
-            8.0
+            92,
+            8
           ],
-          "sampling": "frequency",
-          "prefix": "",
-          "target_table": null,
-          "target_field": null,
-          "unique": false,
-          "value_format": "none",
-          "reference_scope": "all",
-          "precision": 2,
-          "operation": "sum",
-          "inputs": [
-            "status",
-            "guest_party"
-          ],
-          "template": "",
-          "pattern": "",
-          "via": [],
           "cases": [
             {
               "when": {
                 "status": "declined"
               },
               "weights": [
-                1.0,
-                0.0
+                1,
+                0
               ]
             },
             {
               "when": {
-                "guest_party": "couple"
+                "guest_party": "couple",
+                "guest_loyalty": "none"
               },
               "weights": [
-                55.0,
-                45.0
+                60,
+                40
+              ]
+            },
+            {
+              "when": {
+                "guest_party": "couple",
+                "guest_loyalty": "silver"
+              },
+              "weights": [
+                55,
+                45
+              ]
+            },
+            {
+              "when": {
+                "guest_party": "couple",
+                "guest_loyalty": "gold"
+              },
+              "weights": [
+                45,
+                55
+              ]
+            },
+            {
+              "when": {
+                "guest_loyalty": "none"
+              },
+              "weights": [
+                95,
+                5
+              ]
+            },
+            {
+              "when": {
+                "guest_loyalty": "gold"
+              },
+              "weights": [
+                86,
+                14
               ]
             }
-          ],
-          "guidance": "",
-          "start": "2026-01-01",
-          "days": 365
+          ]
         }
       },
       "context": {
@@ -283,6 +308,40 @@
           "guidance": "",
           "start": "2026-01-01",
           "days": 365
+        },
+        "preferred_tier": {
+          "kind": "conditional",
+          "inputs": [
+            "guest_loyalty"
+          ],
+          "values": [
+            "standard",
+            "signature"
+          ],
+          "weights": [
+            65,
+            35
+          ],
+          "cases": [
+            {
+              "when": {
+                "guest_loyalty": "none"
+              },
+              "weights": [
+                94,
+                6
+              ]
+            },
+            {
+              "when": {
+                "guest_loyalty": "gold"
+              },
+              "weights": [
+                45,
+                55
+              ]
+            }
+          ]
         }
       },
       "generation_groups": [],
@@ -290,7 +349,7 @@
     },
     {
       "table": "guests",
-      "target_count": 600,
+      "target_count": 1512,
       "generators": {
         "id": {
           "kind": "sequence",
@@ -317,31 +376,8 @@
           "days": 365
         },
         "name": {
-          "kind": "derived",
-          "min": 0.0,
-          "max": 100.0,
-          "values": [],
-          "weights": [],
-          "sampling": "frequency",
-          "prefix": "",
-          "target_table": null,
-          "target_field": null,
-          "unique": false,
-          "value_format": "none",
-          "reference_scope": "all",
-          "precision": 2,
-          "operation": "format",
-          "inputs": [
-            "first",
-            "last"
-          ],
-          "template": "{first} {last}",
-          "pattern": "",
-          "via": [],
-          "cases": [],
-          "guidance": "",
-          "start": "2026-01-01",
-          "days": 365
+          "kind": "person",
+          "role": "full_name"
         },
         "party_type": {
           "kind": "choice",
@@ -410,98 +446,7 @@
           "days": 365
         }
       },
-      "context": {
-        "first": {
-          "kind": "choice",
-          "min": 0.0,
-          "max": 100.0,
-          "values": [
-            "Maya",
-            "Luis",
-            "Priya",
-            "Sam",
-            "Ava",
-            "Noah",
-            "Grace",
-            "Omar",
-            "Elena",
-            "Jamal",
-            "Hana",
-            "Ben",
-            "Iris",
-            "Tomas",
-            "Nadia",
-            "Kofi",
-            "Ruth",
-            "Diego",
-            "Mei",
-            "Felix"
-          ],
-          "weights": [],
-          "sampling": "frequency",
-          "prefix": "",
-          "target_table": null,
-          "target_field": null,
-          "unique": false,
-          "value_format": "none",
-          "reference_scope": "all",
-          "precision": 2,
-          "operation": "sum",
-          "inputs": [],
-          "template": "",
-          "pattern": "",
-          "via": [],
-          "cases": [],
-          "guidance": "",
-          "start": "2026-01-01",
-          "days": 365
-        },
-        "last": {
-          "kind": "choice",
-          "min": 0.0,
-          "max": 100.0,
-          "values": [
-            "Chen",
-            "Ortega",
-            "Nair",
-            "Walker",
-            "Brooks",
-            "Kim",
-            "Lee",
-            "Haddad",
-            "Rossi",
-            "Price",
-            "Sato",
-            "Foster",
-            "Novak",
-            "Mensah",
-            "Silva",
-            "Byrne",
-            "Okafor",
-            "Larsen",
-            "Iyer",
-            "Park"
-          ],
-          "weights": [],
-          "sampling": "frequency",
-          "prefix": "",
-          "target_table": null,
-          "target_field": null,
-          "unique": false,
-          "value_format": "none",
-          "reference_scope": "all",
-          "precision": 2,
-          "operation": "sum",
-          "inputs": [],
-          "template": "",
-          "pattern": "",
-          "via": [],
-          "cases": [],
-          "guidance": "",
-          "start": "2026-01-01",
-          "days": 365
-        }
-      },
+      "context": {},
       "generation_groups": [],
       "diversity": []
     },
@@ -510,52 +455,12 @@
       "target_count": 6,
       "generators": {
         "id": {
-          "kind": "sequence",
-          "min": 0.0,
-          "max": 100.0,
-          "values": [],
-          "weights": [],
-          "sampling": "frequency",
-          "prefix": "expanded-id-",
-          "target_table": null,
-          "target_field": null,
-          "unique": false,
-          "value_format": "none",
-          "reference_scope": "all",
-          "precision": 2,
-          "operation": "sum",
-          "inputs": [],
-          "template": "",
-          "pattern": "",
-          "via": [],
-          "cases": [],
-          "guidance": "",
-          "start": "2026-01-01",
-          "days": 365
+          "kind": "sequence"
         },
         "name": {
-          "kind": "sequence",
-          "min": 0.0,
-          "max": 100.0,
-          "values": [],
-          "weights": [],
-          "sampling": "frequency",
-          "prefix": "expanded-name-",
-          "target_table": null,
-          "target_field": null,
-          "unique": false,
-          "value_format": "none",
-          "reference_scope": "all",
-          "precision": 2,
-          "operation": "sum",
-          "inputs": [],
-          "template": "",
-          "pattern": "",
-          "via": [],
-          "cases": [],
-          "guidance": "",
-          "start": "2026-01-01",
-          "days": 365
+          "kind": "text",
+          "unique": true,
+          "guidance": "A new hotel name in the style of the seed names, such as Harbor Inn or The Alder."
         },
         "city": {
           "kind": "sample",
@@ -657,8 +562,48 @@
       "confirmed": true
     }
   ],
-  "eligible_references": [],
-  "owned_children": [],
+  "eligible_references": [
+    {
+      "id": "preferred-hotel",
+      "table": "bookings",
+      "target_table": "hotels",
+      "fields": {
+        "hotel_id": "id"
+      },
+      "match": {
+        "preferred_tier": "tier"
+      },
+      "scope": "all",
+      "source": "manual",
+      "confirmed": true,
+      "evidence": "Guests without a membership rarely book signature hotels, which decline them; members choose signature hotels more often, as in the seed"
+    }
+  ],
+  "owned_children": [
+    {
+      "id": "guest-bookings",
+      "parent": "guests",
+      "child": "bookings",
+      "fields": {
+        "guest_id": "id"
+      },
+      "source": "manual",
+      "confirmed": true,
+      "evidence": "Seed guests have one or two bookings; repeat guests thin out beyond that",
+      "count": {
+        "minimum": 1,
+        "maximum": 5,
+        "weights": {
+          "1": 60,
+          "2": 25,
+          "3": 9,
+          "4": 4,
+          "5": 2
+        },
+        "evidence": "Seed: 8 guests with one booking, 4 with two; a reviewed tail for repeat stays"
+      }
+    }
+  ],
   "mess_rate": 0.0,
   "mess_targets": [],
   "coverage": [],

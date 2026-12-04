@@ -12,6 +12,7 @@ import re
 from collections import Counter
 
 from .database import quote as q
+from .recipe import column_role
 from .seed_profile import parse_temporal, temporal_key
 from .spec import PATTERN_CLASSES
 
@@ -30,6 +31,7 @@ PLACEHOLDER_PREFIX = "expanded-"
 PLACEHOLDER_DOMAINS = re.compile(
     r"@(?:[^@]+\.)?(?:example\.(?:com|org|net)|test\.com|invalid|test)\Z", re.IGNORECASE
 )
+PLACE_ROLES = {"city", "state", "zip", "country"}
 # Generators whose values the recipe states outright; their nulls and reuse are reviewed.
 STATED = {"choice", "conditional", "derived", "bound", "lookup", "reference"}
 
@@ -189,9 +191,11 @@ def realism_audit(db, seed_db, schema, recipe):
             present = [v for v in seed_values if v is not None]
             distinct = set(present)
 
-            # Mostly unique seed values, such as names or timestamps, are not reused.
+            # Mostly unique seed values, such as names or timestamps, are not reused. Places
+            # repeat in real data, so cities, regions, countries and postal codes may.
             if (
                 gen.kind not in STATED
+                and column_role(field) not in PLACE_ROLES
                 and len(distinct) >= MIN_FREE_DISTINCT
                 and len(distinct) >= MIN_FREE_RATIO * len(present)
             ):

@@ -258,6 +258,7 @@ def grow_bundle(db, parent, families, samplers, recipe, rules, joined, planned, 
 
     def propose_subtree(sampler, row, slot, bundle, staged_counts):
         """Propose, derive and total every descendant of one proposed row."""
+        sampler.derive_early(row)
         nodes = []
         for rule, counts in families.get(sampler.entity.table, []):
             solver = samplers[rule.child]
@@ -291,6 +292,16 @@ def grow_bundle(db, parent, families, samplers, recipe, rules, joined, planned, 
                         sequence_offset=offset,
                     )
                 )
+            for reference in solver.references:
+                sort = reference.rule.sort_in_basket and len(children) > 1
+                if sort:
+                    fields = list(reference.rule.fields)
+                    ordered = sorted(
+                        (tuple(child[f] for f in fields) for child in children),
+                        key=lambda values: [(v is None, v) for v in values],
+                    )
+                    for child, values in zip(children, ordered, strict=True):
+                        child.update(zip(fields, values, strict=True))
             subtrees = []
             for child in children:
                 child_slot = accepted[rule.child] + staged_counts[rule.child]

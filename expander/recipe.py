@@ -56,7 +56,8 @@ def person_roles(table):
     placed = [r for r in ("country", "state") if r in roles.values()]
     us = not placed or shares.get(placed[0], 0) >= 0.9
     if not us:
-        roles = {f: r for f, r in roles.items() if r not in ADDRESS_ROLES}
+        # A US phone number would not match an address abroad.
+        roles = {f: r for f, r in roles.items() if r not in ADDRESS_ROLES | {"phone"}}
     return roles, us
 
 
@@ -115,11 +116,17 @@ def starter(schema):
         facts = profile.get("columns", {})
         copies = {c["field"]: c for c in profile.get("copied_fields", [])}
         roles, us = person_roles(table)
+        roles_by_name = (
+            {c["name"]: column_role(c["name"]) for c in table["columns"]}
+            if any(column_role(c["name"]) in ("email", "first_name") for c in table["columns"])
+            else {}
+        )
         for col in table["columns"]:
             if col["hidden"]:
                 continue
             name = col["name"]
             dated = facts.get(name, {}).get("temporal")
+            abroad = not us and roles_by_name.get(name) in ADDRESS_ROLES | {"phone"}
             if name in roles:
                 generators[name] = Generator(kind="person", role=roles[name])
             elif col["pk"] or col.get("unique"):
@@ -132,6 +139,8 @@ def starter(schema):
                     via=copies[name]["via"],
                     target_field=copies[name]["target_field"],
                 )
+            elif abroad:
+                generators[name] = Generator()
             elif dated and dated["distinct"] > 1:
                 generators[name] = Generator(jitter_days=dated["jitter_days"])
             else:
@@ -165,14 +174,20 @@ def starter(schema):
                 )
         generation_groups = []
         if roles and not us:
-            # People abroad keep a whole seed address, so city, region and postal code agree.
+            # People abroad keep a whole seed address and its phone, with a new line number.
             address = [
                 c["name"]
                 for c in table["columns"]
-                if column_role(c["name"]) in ADDRESS_ROLES
+                if column_role(c["name"]) in ADDRESS_ROLES | {"phone"}
                 and generators.get(c["name"], Generator(kind="person", role="city")).kind
                 == "sample"
             ]
+            for name in address:
+                if column_role(name) == "phone":
+                    generators[name] = Generator(vary_digits=4)
+                elif column_role(name) in ("address1", "street_address"):
+                    # Same street, another house number.
+                    generators[name] = Generator(vary_digits=2)
             if len(address) > 1:
                 generation_groups.append(GenerationGroup(mode="sample", fields=address))
         entities.append(

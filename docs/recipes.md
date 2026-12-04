@@ -43,7 +43,7 @@ For overlapping keys, the starter gives wider keys priority and SQLite still che
 | `integer` | `min`, `max` | Seeded uniform inclusive integer bounds. |
 | `number` | `min`, `max` | Seeded uniform values rounded to two decimal places. |
 | `choice` | `values` | Seeded choice from a nonempty list. |
-| `sample` | `jitter_days` | Shuffle seed values, nulls included, and consume them without replacement, restarting after each complete cycle. With `jitter_days`, ISO dates and datetimes move by up to that many days, inside the seed's range, keeping their format. |
+| `sample` | `jitter_days`, `noise`, `vary_digits` | Shuffle seed values, nulls included, and consume them without replacement, restarting after each complete cycle. With `jitter_days`, ISO dates and datetimes move by up to that many days, inside the seed's range, keeping their format. With `noise`, numbers move by a normal amount with that fraction of the seed's standard deviation, inside the seed's range, rounded to `precision`. With `vary_digits`, the last that many digits of the text are new, keeping its layout. |
 | `reference` | `target_table`, `target_field` | Sample a nonnull value from a referenced table. |
 | `date` | `start`, `days` | ISO date sampled from the inclusive range starting at `start`. |
 | `text` | `guidance`, `unique` | Generate text through the selected model in batches of at most `batch_size`; optionally reject blank or repeated values. |
@@ -60,9 +60,12 @@ The starter recipe is measured from the seed, so a first build looks like the se
   Keys made of one shared prefix and a number continue the numbering, and keys of one length get a character-class `pattern` when at least five seed keys show it.
 - A column equal to a parent column through a declared foreign key in every seed row becomes a `lookup`, such as an invoice's billing address.
 - Date columns become `sample` with `jitter_days` set to twice the seed's average gap between distinct dates, at most a year.
+- Numeric columns with at least 20 distinct values, mostly unique, become `sample` with `noise` from Silverman's rule of thumb and the seed's decimal places.
+- Text columns with at least 20 distinct values, mostly unique, where most values contain a space and the average is at least 12 characters, become model `text` in the seed's style.
+  Such a build needs a model backend.
 - Tables with an email, or a first and a last name, get `person` fields by column name.
   Address fields get US addresses only when at least 90% of the seed's countries or states are in the US.
-  Elsewhere, the address fields form one sample group, so city, region and postal code agree.
+  Elsewhere, the address fields and the phone form one sample group, so city, region and postal code agree, with a new house number and phone line number.
 
 Dates that keep an order in every seed row, within the row or against the parent row, keep it in generated rows; candidates that break the order are rejected and retried.
 
@@ -204,9 +207,28 @@ For example, `{"kind": "lookup", "via": ["line_id", "plan_id"], "target_field": 
 Each hop must be one declared foreign key.
 
 The derived `format` operation renders a `template` such as `"{plan_name} - Line {phone}"`.
-Its placeholders must be exactly its `inputs`, optionally with the `lower`, `upper`, or `slug` filter.
+Its placeholders must be exactly its `inputs`, optionally with the `lower`, `upper`, `slug`, or `last_segment` filter.
+`last_segment` keeps the text after the last `_` or `-`, such as the tier in `cc_7a1b_gold`.
 Templates cannot contain any other braces, attributes, or expressions.
 An entity's `context` holds values computed for each candidate and available to derived fields, but never stored.
+A context of kind `bound` can be an owned relationship's `position_field`, so a child's position feeds conditional or derived values without a stored column, such as the month of the sixth monthly statement.
+
+An owned parent may use derived or conditional keys, such as `cc_{owner_id}_{tier}`, when their inputs are sampled, bound or context values rather than lookups, child totals or model output.
+The parent derives them before its children are proposed.
+
+An eligible reference may `match` on a lookup, derived or conditional value, including context, when it can be computed from fields available before the reference is drawn.
+For example, a booking picks a `preferred_tier` from the guest's loyalty, then a hotel of that tier.
+Audits check only matches on stored columns.
+
+### Baskets
+
+Line items of one order form a basket.
+Set `basket_by` on an eligible reference to the child fields that identify the basket, such as `["InvoiceId"]`, and then:
+
+- `distinct_in_basket` picks each target at most once per basket.
+- `affinity` is a list of target fields with shares, tried in order: with its share, the next pick has the previous pick's value of that field, such as another track from the same album, else the same genre.
+- `popularity` is a Zipf exponent over targets ranked by how often the seed references them, ties in a fixed random order, so a few targets sell more.
+- `sort_in_basket` lists a basket's targets in key order, as receipts do; it cannot be combined with `match`.
 
 A sample generation group with `match` samples only seed rows whose field equals the candidate's bound field, such as the seed bill at the same list position.
 Add `match_siblings` with the owner key fields to also require that the seed owner had as many children as the new parent will have.

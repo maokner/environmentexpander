@@ -69,8 +69,10 @@ class PersonFactory:
         templates = Counter(
             t for t in map(phone_template, by_role.get("phone", [])) if t is not None
         )
-        self.phone_templates = list(templates) or [DEFAULT_PHONE]
-        self.phone_weights = [templates[t] for t in self.phone_templates] or [1]
+        if not templates:
+            templates = Counter({DEFAULT_PHONE: 1})
+        self.phone_templates = list(templates)
+        self.phone_weights = [templates[t] for t in self.phone_templates]
         states = [s for s in by_role.get("state", []) if isinstance(s, str)]
         self.state_names = bool(states) and sum(len(s.strip()) > 2 for s in states) * 2 > len(
             states

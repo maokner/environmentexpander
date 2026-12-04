@@ -19,7 +19,7 @@ from .diversity_policy import DiversityPolicy
 from .hidden_rules import audit_hidden_rules, clause_table
 from .realism import failures as realism_failures
 from .realism import realism_audit
-from .relational import Ownership, ReferencePool
+from .relational import Ownership, ReferencePool, early_fields
 from .row_generation import RowSampler
 from .rules import audit, validate_references
 from .spec import MAX_ADDED_ROWS, Recipe
@@ -161,6 +161,24 @@ def audit_expansion(source, recipe, database):
         return result
 
 
+def parent_keys_to_derive(recipe, entity):
+    """Derived fields an owned parent needs before its children: its keys and their inputs."""
+    owned = [rule for rule in recipe.owned_children if rule.parent == entity.table]
+    totals = {total.field for rule in owned for total in rule.totals}
+    early = early_fields(entity, totals)
+    values = entity.generators | entity.context
+    needed = {
+        key for rule in owned for key in [*rule.fields.values(), *rule.copied_fields.values()]
+    }
+    result = set()
+    while needed:
+        name = needed.pop()
+        if name in early and name not in result:
+            result.add(name)
+            needed.update(values[name].inputs)
+    return result
+
+
 def build(source, recipe, output_root, allow_model=True, cache_dir=None, progress=None):
     recipe = Recipe.model_validate(recipe.model_dump())
     generator_hashes = {
@@ -276,9 +294,11 @@ def build(source, recipe, output_root, allow_model=True, cache_dir=None, progres
                 pools = [
                     ReferencePool(rule, db, seed_db, ownership) for rule in references[entity.table]
                 ]
-                return RowSampler(
+                sampler = RowSampler(
                     db, seed_db, tables[entity.table], entity, recipe, rng, out, cache_dir, pools
                 )
+                sampler.early = parent_keys_to_derive(recipe, entity)
+                return sampler
 
             for entity in ordered:
                 parent = sampler(entity)

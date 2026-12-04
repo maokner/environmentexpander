@@ -227,6 +227,7 @@ class RowSampler:
         self.matched_decks = {}
         self.diversity = DiversityPolicy(entity, source_rows, entity.target_count - table["count"])
         self.key_state = {}
+        self.early = set()
         # Seed date range per field, so jittered dates stay inside it.
         self.date_bounds = {}
         for field, values in source_values.items():
@@ -315,7 +316,7 @@ class RowSampler:
                 {
                     name: generate_value(db, entity.table, None, g, 0, rng)
                     for name, g in entity.context.items()
-                    if g.kind not in {"derived", "conditional", "lookup"}
+                    if g.kind not in {"derived", "conditional", "lookup", "bound"}
                 }
             )
         for index, group in enumerate(entity.generation_groups):
@@ -352,6 +353,7 @@ class RowSampler:
             candidate.pop("@siblings", None)
             self.vary(candidate)
             for reference in self.references:
+                self.derive_for(candidate, reference.rule.match)
                 candidate.update(reference.sample(candidate, rng))
         for group in entity.generation_groups:
             if group.mode != "model":
@@ -427,6 +429,19 @@ class RowSampler:
                 self.jitter(candidate, [field], gen.jitter_days)
             if gen.noise and field in self.number_bounds:
                 candidate[field] = self.smooth(field, gen, candidate.get(field))
+            if gen.vary_digits and isinstance(candidate.get(field), str):
+                candidate[field] = self.redigit(candidate[field], gen.vary_digits)
+
+    def redigit(self, value, count):
+        """Replace the last ``count`` digits, keeping the layout, such as a phone's line."""
+        chars = list(value)
+        for index in reversed(range(len(chars))):
+            if count == 0:
+                break
+            if chars[index].isdigit():
+                chars[index] = str(self.rng.randrange(10))
+                count -= 1
+        return "".join(chars)
 
     def smooth(self, field, gen, value):
         """A nearby value instead of the seed's own, as in a kernel density estimate."""
@@ -511,11 +526,46 @@ class RowSampler:
         row = deck.pop()
         return {field: row[field] for field in group.fields}
 
+    def derive_for(self, candidate, match):
+        """Compute the lookups and conditional values a reference matches on, if missing."""
+        needed = [name for name in match if name not in candidate]
+        if not needed:
+            return
+        values = self.entity.generators | self.entity.context
+        order, pending = [], list(needed)
+        while pending:
+            name = pending.pop()
+            if name in order or name in candidate:
+                continue
+            order.append(name)
+            gen = values[name]
+            pending.extend(gen.via[:1] if gen.kind == "lookup" else gen.inputs)
+        staged = self.bundle.rows if self.bundle is not None else None
+        find = find_in(self.db, staged)
+        early = candidate.setdefault("@early", set())
+        for name in reversed(order):
+            gen = values[name]
+            if gen.kind == "lookup":
+                row = follow(
+                    self.lookup_paths[name], candidate, find, f"{self.entity.table}.{name}"
+                )
+                candidate[name] = row[gen.target_field]
+            elif gen.kind in {"derived", "conditional"}:
+                derive_fields(candidate, self.entity, self.writable, self.rng, only={name})
+                early.add(name)
+
+    def derive_early(self, candidate):
+        """Derive fields that children need, such as a derived key, before proposing them."""
+        if self.early:
+            derive_fields(candidate, self.entity, self.writable, self.rng, only=self.early)
+            candidate.setdefault("@early", set()).update(self.early)
+
     def derive(self, candidate):
         if self.lookup_paths:
             staged = self.bundle.rows if self.bundle is not None else None
             lookup_fields(candidate, self.entity, self.lookup_paths, find_in(self.db, staged))
         derive_fields(candidate, self.entity, self.writable, self.rng)
+        candidate.pop("@early", None)
 
     def insert(self, candidate, returning=False):
         validate_formats(candidate, self.entity)

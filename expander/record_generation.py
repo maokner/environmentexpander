@@ -188,6 +188,7 @@ FILTERS = {
     "lower": str.lower,
     "upper": str.upper,
     "slug": lambda text: re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-"),
+    "last_segment": lambda text: re.split(r"[_-]", text)[-1],
 }
 
 
@@ -289,9 +290,20 @@ def conditional_value(gen, raw, rng):
     return rng.choices(gen.values, weights=weights, k=1)[0]
 
 
-def derive_fields(candidate, entity, writable, rng=None):
+def derive_fields(candidate, entity, writable, rng=None, only=None):
+    """Compute derived and conditional fields; ``only`` limits them, as for early keys.
+
+    Fields already derived early, listed in the candidate's "@early", are not redrawn.
+    """
     values = entity.generators | entity.context
-    pending = {name: gen for name, gen in values.items() if gen.kind in {"derived", "conditional"}}
+    done = candidate.get("@early", set())
+    pending = {
+        name: gen
+        for name, gen in values.items()
+        if gen.kind in {"derived", "conditional"}
+        and name not in done
+        and (only is None or name in only)
+    }
     while pending:
         ready = [
             name for name, gen in pending.items() if all(field in candidate for field in gen.inputs)

@@ -22,8 +22,10 @@ def cli(*args, status=0):
     return result.stdout if status in (0, 1) else result.stderr
 
 
-def configure(recipe, budgets, owned, references, overrides):
+def configure(recipe, budgets, owned, references, overrides, context=None):
     entities = {entity["table"]: entity for entity in recipe["entities"]}
+    for table, values in (context or {}).items():
+        entities[table]["context"] = values
     for table, count in budgets.items():
         entities[table]["target_count"] += count
     for rule in owned:
@@ -96,7 +98,8 @@ def fixture_specs(root):
     yield {
         "name": "chinook",
         "file": "chinook.sqlite",
-        "budgets": {"Invoice": 100, "InvoiceLine": 500},
+        # The seed has 7 invoices per customer and 5.44 lines per invoice; keep both.
+        "budgets": {"Customer": 13, "Invoice": 100, "InvoiceLine": 544},
         "owned": [
             ownership(
                 "invoice-lines",
@@ -117,6 +120,21 @@ def fixture_specs(root):
                 "seed",
                 "New lines in this probe use the reference track's catalog price",
             )
+            | {
+                # Seed invoices never repeat a track and list tracks in catalog order. Half
+                # of their consecutive lines come from the same album, 60% of invoices keep
+                # to one genre and 91% to one media type, so videos cluster.
+                "basket_by": ["InvoiceId"],
+                "distinct_in_basket": True,
+                "affinity": [
+                    {"field": "AlbumId", "share": 0.65},
+                    {"field": "GenreId", "share": 0.55},
+                    {"field": "MediaTypeId", "share": 0.8},
+                ],
+                "sort_in_basket": True,
+                # A mild skew, so some tracks sell more than others.
+                "popularity": 0.5,
+            }
         ],
         "overrides": {},
         "child_counts": {
@@ -169,11 +187,11 @@ def fixture_specs(root):
         "child_counts": {
             "bill-items": """
                 SELECT count(i.id) AS n FROM bill b LEFT JOIN bill_item i ON i.bill_id=b.id
-                WHERE b.id LIKE 'expanded-%' GROUP BY b.id
+                WHERE b.rowid > 6 GROUP BY b.id
             """,
             "assigned-device": """
                 SELECT count(l.id) AS n FROM device d LEFT JOIN line l ON l.device_id=d.id
-                WHERE d.id LIKE 'expanded-%' GROUP BY d.id
+                WHERE d.rowid > 9 GROUP BY d.id
             """,
         },
         "checks": {
@@ -184,60 +202,132 @@ def fixture_specs(root):
                 )
             """,
             "affected_seed": """
-                SELECT count(*) FROM bill_item WHERE id>12 AND bill_id NOT LIKE 'expanded-%'
+                SELECT count(*) FROM bill_item i JOIN bill b ON b.id = i.bill_id
+                WHERE i.id > 12 AND b.rowid <= 6
             """,
             "reused_device": """
-                SELECT count(*) FROM line WHERE id LIKE 'expanded-%' AND device_id NOT LIKE 'expanded-%'
+                SELECT count(*) FROM line l JOIN device d ON d.id = l.device_id
+                WHERE l.rowid > 9 AND d.rowid <= 9
             """,
         },
         "corruptions": {
             "wrong_total": """
-                UPDATE bill SET total=total+1
-                WHERE id=(SELECT min(id) FROM bill WHERE id LIKE 'expanded-%')
+                UPDATE bill SET total=total+1 WHERE rowid=7
             """,
             "affected_seed": "UPDATE bill_item SET bill_id='B1001' WHERE id=13",
             "reused_device": """
-                UPDATE line SET device_id=(SELECT min(id) FROM device WHERE id NOT LIKE 'expanded-%')
-                WHERE id=(SELECT min(id) FROM line WHERE id LIKE 'expanded-%')
+                UPDATE line SET device_id=(SELECT id FROM device WHERE rowid=1) WHERE rowid=10
             """,
         },
     }
+    tiers = {
+        "gold": 7,
+        "eco": 7,
+        "silver": 5,
+        "crypto": 4,
+        "bsilver": 3,
+        "bgold": 2,
+        "plat": 2,
+        "bplat": 2,
+        "green": 2,
+        "bronze": 1,
+        "szoom": 1,
+        "bbronze": 1,
+        "diamond": 1,
+    }
+    months = [f"2025{m:02d}" for m in range(5, 11)]
     yield {
         "name": "banking",
         "file": "bank-ownership-projection.sqlite",
-        "budgets": {"person": 20, "account": 30, "payment": 100},
-        "owned": [],
-        "refs": [
-            reference(
-                "payment-account-owner",
-                "payment",
+        # New people own as many cards as seed people do, and a card with statements has six.
+        "budgets": {"person": 20, "account": 19, "payment": 9},
+        "owned": [
+            ownership(
+                "person-accounts",
+                "person",
                 "account",
-                {"account_id": "id", "owner_id": "owner_id"},
-                "generated",
-                "The card account determines the payment owner; the projection has two independent foreign keys",
+                {"owner_id": "id"},
+                {
+                    "minimum": 0,
+                    "maximum": 4,
+                    "weights": {0: 22, 1: 6, 2: 6, 4: 5},
+                    "evidence": "Cards per seed person: 22 none, 6 one, 6 two, 5 four",
+                },
+            ),
+            ownership(
+                "account-payments",
+                "account",
+                "payment",
+                {"account_id": "id"},
+                {
+                    "minimum": 0,
+                    "maximum": 6,
+                    "weights": {0: 35, 6: 3},
+                    "evidence": "Seed cards have no statement payments or six monthly ones",
+                },
             )
+            | {"copied_fields": {"owner_id": "owner_id"}, "position_field": "month_index"},
         ],
-        "overrides": {("account", "owner_id"): {"reference_scope": "generated"}},
-        "child_counts": {},
+        "refs": [],
+        "context": {
+            "account": {
+                "tier": {"kind": "choice", "values": list(tiers), "weights": list(tiers.values())}
+            },
+            "payment": {
+                "month_index": {"kind": "bound"},
+                "month": {
+                    "kind": "conditional",
+                    "inputs": ["month_index"],
+                    "values": months,
+                    "weights": [1] * len(months),
+                    "cases": [
+                        {"when": {"month_index": i}, "weights": [int(i == j) for j in range(6)]}
+                        for i in range(6)
+                    ],
+                },
+            },
+        },
+        "overrides": {
+            # Seed IDs carry their meaning: cc_<owner>_<tier> and pay_<owner>_<tier>_<month>.
+            ("account", "id"): {
+                "kind": "derived",
+                "operation": "format",
+                "inputs": ["owner_id", "tier"],
+                "template": "cc_{owner_id}_{tier}",
+            },
+            ("payment", "id"): {
+                "kind": "derived",
+                "operation": "format",
+                "inputs": ["owner_id", "account_id", "month"],
+                "template": "pay_{owner_id}_{account_id|last_segment}_{month}",
+            },
+        },
+        "child_counts": {
+            "person-accounts": """
+                SELECT count(a.id) AS n FROM person p LEFT JOIN account a ON a.owner_id = p.id
+                WHERE p.rowid > 39 GROUP BY p.id
+            """,
+            "account-payments": """
+                SELECT count(y.id) AS n FROM account a LEFT JOIN payment y ON y.account_id = a.id
+                WHERE a.rowid > 38 GROUP BY a.id
+            """,
+        },
+        # Payment IDs use a month from the child position, which the audit cannot recompute
+        # from stored rows, so only the independent SQL checks them.
         "checks": {
             "wrong_owner": """
                 SELECT count(*) FROM payment p JOIN account a ON a.id=p.account_id
                 WHERE p.owner_id != a.owner_id
             """,
-            "wrong_scope": """
-                SELECT count(*) FROM payment WHERE id LIKE 'expanded-%' AND account_id NOT LIKE 'expanded-%'
+            "wrong_id": """
+                SELECT count(*) FROM payment p JOIN account a ON a.id = p.account_id
+                WHERE p.rowid > 18 AND p.id NOT LIKE 'pay_' || substr(a.id, 4) || '_2025%'
             """,
         },
         "corruptions": {
             "wrong_owner": """
                 UPDATE payment SET owner_id=(SELECT min(id) FROM person WHERE id != payment.owner_id)
-                WHERE id=(SELECT min(id) FROM payment WHERE id LIKE 'expanded-%')
-            """,
-            "wrong_scope": """
-                UPDATE payment SET
-                    account_id=(SELECT min(id) FROM account WHERE id NOT LIKE 'expanded-%'),
-                    owner_id=(SELECT owner_id FROM account WHERE id NOT LIKE 'expanded-%' ORDER BY id LIMIT 1)
-                WHERE id=(SELECT min(id) FROM payment WHERE id LIKE 'expanded-%')
+                WHERE rowid=19
             """,
         },
     }
@@ -252,7 +342,9 @@ def probe(root, destination, spec):
     recipe_file = environment / "recipe.json"
     cli("import", source, environment)
     recipe = json.loads(recipe_file.read_text())
-    configure(recipe, spec["budgets"], spec["owned"], spec["refs"], spec["overrides"])
+    configure(
+        recipe, spec["budgets"], spec["owned"], spec["refs"], spec["overrides"], spec.get("context")
+    )
     recipe_file.write_text(json.dumps(recipe, indent=2) + "\n")
     builds = target / "builds"
     build = json.loads(cli("build", environment, recipe_file, "--no-model", "--output", builds))

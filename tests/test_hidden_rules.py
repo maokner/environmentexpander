@@ -128,14 +128,11 @@ def test_matching_case_explains_every_generated_conditional_value(hotel):
             # Every stored value had a nonzero weight under the case the generator used.
             assert weights[gen.values.index(row[name])] > 0
             used[name, index] += 1
-    # Declined bookings match the first room_upgraded case before the couples case.
+    # Declined bookings match the first room_upgraded case before the couples cases, and
+    # every case, including the loyalty cases around the planted couples effect, is used.
     assert used["room_upgraded", 0] == sum(r["status"] == "declined" for r in rows)
-    assert set(used) == {
-        ("status", 0),
-        ("status", None),
-        ("room_upgraded", 0),
-        ("room_upgraded", 1),
-        ("room_upgraded", None),
+    assert set(used) == {("status", 0), ("status", None)} | {
+        ("room_upgraded", index) for index in [*range(len(upgraded.cases)), None]
     }
 
 

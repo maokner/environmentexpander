@@ -1,6 +1,7 @@
 """Plan and audit reviewed relationships over an immutable SQLite seed."""
 
 import math
+import random
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -8,6 +9,7 @@ from decimal import ROUND_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, localco
 
 from .database import foreign_key_groups
 from .database import quote as q
+from .spec import DEPENDENT_KINDS
 
 ROUNDING = {"half_up": ROUND_HALF_UP, "half_even": ROUND_HALF_EVEN, "down": ROUND_DOWN}
 
@@ -72,6 +74,57 @@ def lookup_path(tables, table, via):
     return path
 
 
+def early_fields(entity, totals=()):
+    """Derived and conditional fields computable from proposed values alone.
+
+    Their inputs are, transitively, sampled fields or context, never lookups, child totals or
+    model output, so a parent can derive them, such as a key, before proposing children.
+    """
+    values = entity.generators | entity.context
+    late = {"lookup", "model", "text"}
+    ready = set()
+    changed = True
+    while changed:
+        changed = False
+        for name, gen in values.items():
+            if name in ready or gen.kind not in DEPENDENT_KINDS:
+                continue
+            if all(
+                field in ready
+                or (
+                    field in values
+                    and field not in totals
+                    and values[field].kind not in late | DEPENDENT_KINDS
+                )
+                or (field in entity.context and values[field].kind == "bound")
+                for field in gen.inputs
+            ):
+                ready.add(name)
+                changed = True
+    return ready
+
+
+def prereference_fields(entity, ready):
+    """Lookups, derived and conditional values computable from ``ready`` fields alone.
+
+    A reference can match on them, such as a hotel tier chosen from the guest's loyalty.
+    """
+    values = entity.generators | entity.context
+    available = set(ready)
+    changed = True
+    while changed:
+        changed = False
+        for name, gen in values.items():
+            if name in available:
+                continue
+            if (gen.kind == "lookup" and gen.via[0] in available) or (
+                gen.kind in DEPENDENT_KINDS and set(gen.inputs) <= available
+            ):
+                available.add(name)
+                changed = True
+    return available - set(ready)
+
+
 def validate_relationships(recipe, schema):
     tables = {table["name"]: table for table in schema["tables"]}
     columns = {name: {c["name"]: c for c in table["columns"]} for name, table in tables.items()}
@@ -114,7 +167,10 @@ def validate_relationships(recipe, schema):
         check_join(rule.child, rule.parent, rule.fields, rule)
         bind(rule.child, rule.fields, rule.id)
         bind(rule.child, rule.copied_fields, rule.id)
-        if rule.position_field:
+        if rule.position_field in entities[rule.child].context:
+            if entities[rule.child].context[rule.position_field].kind != "bound":
+                raise ValueError(f"{rule.id}: a position context must be kind bound")
+        elif rule.position_field:
             bind(rule.child, [rule.position_field], rule.id)
         check_fields(rule.parent, rule.copied_fields.values())
         bind(rule.parent, [total.field for total in rule.totals], rule.id)
@@ -143,7 +199,8 @@ def validate_relationships(recipe, schema):
             raise ValueError(f"{rule.id}: eligibility filters require reviewed business evidence")
         if rule.fields.keys() & rule.match.keys():
             raise ValueError(f"{rule.id}: fields populated by a reference cannot also filter it")
-        check_fields(rule.table, rule.match)
+        # A match may also name a context value, such as a preferred tier.
+        check_fields(rule.table, [m for m in rule.match if m not in entities[rule.table].context])
         check_fields(rule.target_table, rule.match.values())
         bind(rule.table, rule.fields, rule.id)
         refs[rule.table].append(rule)
@@ -197,8 +254,10 @@ def validate_relationships(recipe, schema):
     for rule in recipe.owned_children:
         generators = entities[rule.parent].generators
         inputs = set(rule.fields.values()) | set(rule.copied_fields.values())
+        early = early_fields(entities[rule.parent], unavailable[rule.parent])
         if any(
-            key not in generators or generators[key].kind in {"derived", "conditional", "lookup"}
+            key not in generators
+            or (generators[key].kind in {"derived", "conditional", "lookup"} and key not in early)
             for key in inputs
         ):
             raise ValueError(
@@ -218,8 +277,14 @@ def validate_relationships(recipe, schema):
             - outputs
             - unavailable[table]
         )
+        ready |= {
+            name
+            for name, gen in entity.context.items()
+            if gen.kind not in DEPENDENT_KINDS | {"lookup", "bound"}
+        }
         ordered = []
         while bindings:
+            ready |= prereference_fields(entity, ready)
             binding = next((item for item in bindings if item.match.keys() <= ready), None)
             if binding is None:
                 raise ValueError(
@@ -350,6 +415,14 @@ class ReferencePool:
         self.seed_bindings = None
         # Rows staged for the bundle being generated, set by the bundle generator.
         self.bundle = None
+        # Audits read stored rows, so they check only matches on stored columns.
+        stored = {row[1] for row in db.execute(f"PRAGMA table_xinfo({q(rule.table)})")}
+        self.stored = rule.fields | {k: v for k, v in rule.match.items() if k in stored}
+        # Targets already picked for each basket of the current bundle.
+        self.baskets = {}
+        self.baskets_bundle = None
+        self.affinities = None
+        self.ranks = None
 
     def used(self):
         """Target tuples already referenced, for exclusive references."""
@@ -388,15 +461,72 @@ class ReferencePool:
         if rule.exclusive:
             taken = self.used()
             pool = [values for values in pool if values not in taken]
+        if rule.basket_by:
+            if self.baskets_bundle is not self.bundle:
+                self.baskets, self.baskets_bundle = {}, self.bundle
+            picked = self.baskets.setdefault(tuple(row[f] for f in rule.basket_by), [])
+            if rule.distinct_in_basket:
+                taken = set(picked)
+                pool = [values for values in pool if values not in taken]
+            for affinity in rule.affinity if picked and pool else ():
+                if rng.random() < affinity.share:
+                    group = self.affinity_of(affinity.field, picked[-1])
+                    near = [v for v in pool if self.affinity_of(affinity.field, v) == group]
+                    if near:
+                        pool = near
+                        break
         if not pool:
             raise IneligibleReference(
                 f"{rule.id}: no eligible {rule.target_table} references for filter "
                 f"{tuple(row[name] for name in rule.match)} (scope {rule.scope})"
             )
-        chosen = rng.choice(pool)
+        if rule.popularity:
+            ranks = self.popularity_ranks(rng)
+            weights = [
+                ranks.get(tuple(values), len(ranks) + 1) ** -rule.popularity for values in pool
+            ]
+            chosen = rng.choices(pool, weights)[0]
+        else:
+            chosen = rng.choice(pool)
+        if rule.basket_by:
+            picked.append(tuple(chosen))
         if self.bundle is not None and rule.exclusive:
             self.bundle.reserved[rule.id].add(tuple(chosen))
         return dict(zip(rule.fields, chosen, strict=True))
+
+    def affinity_of(self, field, values):
+        if self.affinities is None:
+            self.affinities = {}
+        if field not in self.affinities:
+            self.affinities[field] = {
+                tuple(r[:-1]): r[-1]
+                for r in self.db.execute(
+                    f"SELECT {self.fields}, {q(field)} FROM {self.table} WHERE {self.present}"
+                )
+            }
+        return self.affinities[field].get(tuple(values))
+
+    def popularity_ranks(self, rng):
+        """Rank targets by seed references, most first; ties in a fixed random order."""
+        if self.ranks is None:
+            rule = self.rule
+            used = Counter(
+                tuple(r)
+                for r in self.seed.execute(
+                    f"SELECT {', '.join(q(f) for f in rule.fields)} FROM {q(rule.table)}"
+                )
+            )
+            targets = [
+                tuple(r)
+                for r in self.db.execute(
+                    f"SELECT DISTINCT {self.fields} FROM {self.table} WHERE {self.present} "
+                    f"ORDER BY {self.fields}"
+                )
+            ]
+            order = random.Random(rule.id).sample(targets, len(targets))
+            order.sort(key=lambda values: -used[values])
+            self.ranks = {values: rank for rank, values in enumerate(order, 1)}
+        return self.ranks
 
     def pool(self, row):
         rule = self.rule
@@ -445,7 +575,7 @@ class ReferencePool:
     def validate_row(self, row, scope):
         if scope == "bundle":
             return self.validate_row(row, "all") and self.same_bundle(row)
-        mapping = self.rule.fields | self.rule.match
+        mapping = self.stored
         params = tuple(row[name] for name in mapping)
         predicate = " AND ".join(f"{q(name)} = ?" for name in mapping.values())
         query = f"SELECT 1 FROM {self.table} WHERE {predicate} LIMIT 1"
@@ -464,14 +594,14 @@ class ReferencePool:
 
     def snapshot(self):
         rule = self.rule
-        fields = list(rule.fields | rule.match)
+        fields = list(self.stored)
         return Counter(
             tuple(row)
             for row in self.db.execute(f"SELECT {', '.join(map(q, fields))} FROM {q(rule.table)}")
         )
 
     def seed_exceptions(self, original):
-        fields = list(self.rule.fields | self.rule.match)
+        fields = list(self.stored)
         return {
             values: count
             for values, count in original.items()
@@ -480,7 +610,7 @@ class ReferencePool:
 
     def report(self, original, seed_exceptions):
         rule = self.rule
-        fields = list(rule.fields | rule.match)
+        fields = list(self.stored)
         current = self.snapshot()
         affected_seed, new_bad = [], []
         seed_missing = sum((original - current).values())
@@ -599,9 +729,13 @@ def owned_errors(rule, records, expected=None):
             errors.append((key, f"has {count} children outside reviewed bounds"))
         if mismatched_copy(rule, record):
             errors.append((key, "copied child value disagrees with parent"))
-        if rule.position_field and sorted(
-            child[rule.position_field] for child in record.children
-        ) != list(range(count)):
+        stored = all(rule.position_field in child for child in record.children)
+        if (
+            rule.position_field
+            and stored
+            and sorted(child[rule.position_field] for child in record.children)
+            != list(range(count))
+        ):
             errors.append((key, f"{rule.position_field} values are not 0 to {count - 1}"))
         for total in rule.totals:
             if not matches_total(total, record.parent, record.children):

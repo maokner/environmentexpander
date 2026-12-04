@@ -16,8 +16,10 @@ PATTERN_CLASSES = {
     "%": "abcdefghijklmnopqrstuvwxyz0123456789",
 }
 # Placeholders in a derived text template: {name} or {name|filter}.
-TEMPLATE_FIELD = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)(?:\|(lower|upper|slug))?\}")
+TEMPLATE_FIELD = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)(?:\|(lower|upper|slug|last_segment))?\}")
 CONTEXT_KINDS = {
+    # Bound context holds a value set by a relationship, such as a child's position.
+    "bound",
     "choice",
     "integer",
     "number",
@@ -150,7 +152,8 @@ class Generator(Model):
     precision: int = Field(default=2, ge=0, le=12)
     operation: Literal["sum", "product", "difference", "format"] = "sum"
     inputs: list[str] = Field(default_factory=list)
-    # Derived text: placeholders name the inputs, with an optional lower, upper or slug filter.
+    # Derived text: placeholders name the inputs, with an optional lower, upper, slug or
+    # last_segment filter; last_segment keeps the text after the last "_" or "-".
     template: str = Field(default="", max_length=500)
     # Pattern values replace each "#" with a random digit, e.g. "555-8##-####", each "?"
     # with a lowercase letter, each "!" with an uppercase letter and each "%" with a
@@ -167,6 +170,9 @@ class Generator(Model):
     # Sampled numbers move by a normal amount with this fraction of the seed's standard
     # deviation, inside the seed's range, rounded to ``precision`` decimal places.
     noise: float = Field(default=0, ge=0, le=1)
+    # Sampled text keeps its layout but the last this many digits are new, such as the
+    # line number of a phone copied with a seed address abroad.
+    vary_digits: int = Field(default=0, ge=0, le=12)
     # Person fields share one realistic identity per row: a unique full name, a unique
     # email at a real provider and a real US address, from the reviewed vocabularies.
     role: Literal[
@@ -250,8 +256,8 @@ class Generator(Model):
             raise ValueError("Pattern generators need a pattern with at least one # ? ! or %")
         if (self.kind == "person") != bool(self.role):
             raise ValueError("Person generators, and only they, take a role")
-        if (self.jitter_days or self.noise) and self.kind != "sample":
-            raise ValueError("Only sample generators jitter dates or add noise")
+        if (self.jitter_days or self.noise or self.vary_digits) and self.kind != "sample":
+            raise ValueError("Only sample generators jitter dates, add noise or vary digits")
         if self.width and not (self.kind == "sequence" and self.prefix):
             raise ValueError("Only prefixed sequences take a width")
         if self.kind == "lookup" and not (self.via and self.target_field):
@@ -372,6 +378,11 @@ class ReviewedRelationship(Model):
     confirmed: bool = False
 
 
+class BasketAffinity(Model):
+    field: str = Field(min_length=1)
+    share: float = Field(gt=0, le=1)
+
+
 class EligibleReference(ReviewedRelationship):
     id: str = Field(min_length=1)
     table: str
@@ -382,6 +393,28 @@ class EligibleReference(ReviewedRelationship):
     scope: Literal["all", "seed", "generated", "bundle"] = "all"
     # Each target is referenced by at most one row of this table.
     exclusive: bool = False
+    # Baskets: rows that share these fields, such as the lines of one invoice, are one basket.
+    basket_by: list[str] = Field(default_factory=list, max_length=5)
+    # No target appears twice in one basket.
+    distinct_in_basket: bool = False
+    # In order, each affinity makes the next pick share the previous pick's value of a target
+    # field with its probability, such as another track from the same album, else the same
+    # genre.
+    affinity: list[BasketAffinity] = Field(default_factory=list, max_length=5)
+    # Zipf exponent over targets ranked by how often the seed references them, so a few
+    # targets are popular; 0 picks uniformly.
+    popularity: float = Field(default=0, ge=0, le=3)
+    # Sort each basket's targets, as receipts list items in catalog order.
+    sort_in_basket: bool = False
+
+    @model_validator(mode="after")
+    def basket(self):
+        uses = self.distinct_in_basket or self.affinity or self.sort_in_basket
+        if uses and not self.basket_by:
+            raise ValueError(f"{self.id}: basket settings need basket_by")
+        if self.sort_in_basket and self.match:
+            raise ValueError(f"{self.id}: a sorted basket cannot also match other fields")
+        return self
 
 
 class ChildCount(Model):
