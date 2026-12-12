@@ -204,3 +204,45 @@ def test_every_default_generation_backend_is_deepseek_gateway():
         demo.run,
     ):
         assert inspect.signature(function).parameters["backend"].default == "gateway"
+
+
+def test_rate_refusals_are_paced_and_retried(configured, monkeypatch):
+    """With EXPANDER_GATEWAY_RPM set, requests are spaced and HTTP 429 is retried."""
+    monkeypatch.setenv("EXPANDER_GATEWAY_RPM", "2")
+    monkeypatch.setenv("EXPANDER_GATEWAY_RATE_RETRIES", "2")
+    clock, sleeps, attempts = [100.0], [], []
+    monkeypatch.setattr(gateway.time, "monotonic", lambda: clock[0])
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        clock[0] += seconds
+
+    monkeypatch.setattr(gateway.time, "sleep", sleep)
+    monkeypatch.setattr(gateway, "_LAST_START", [float("-inf")])
+
+    class Opener:
+        def open(self, request, timeout):
+            attempts.append(clock[0])
+            if len(attempts) == 1:
+                raise HTTPError(request.full_url, 429, "Too Many", {"Retry-After": "7"}, None)
+            return io.BytesIO(json.dumps(response()).encode())
+
+    monkeypatch.setattr(gateway, "build_opener", lambda *args: Opener())
+    result, _ = gateway.generate("prompt", model_cli.TextBatch, 7)
+    assert result.values == ["valid"]
+    # The refusal waits Retry-After, then the retry still keeps 30 seconds after the first start.
+    assert sleeps == [7, 23] and attempts == [100.0, 130.0]
+    attempts.clear()
+
+    class Refusing:
+        def open(self, request, timeout):
+            attempts.append(clock[0])
+            raise HTTPError(request.full_url, 429, "Too Many", {}, None)
+
+    monkeypatch.setattr(gateway, "build_opener", lambda *args: Refusing())
+    with pytest.raises(ValueError, match="HTTP 429"):
+        gateway.generate("prompt", model_cli.TextBatch, 7)
+    assert len(attempts) == 3
+    monkeypatch.setenv("EXPANDER_GATEWAY_RPM", "0")
+    with pytest.raises(ValueError, match="between"):
+        gateway.generate("prompt", model_cli.TextBatch, 7)

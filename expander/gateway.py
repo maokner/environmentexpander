@@ -2,6 +2,8 @@
 
 import json
 import os
+import threading
+import time
 from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -56,6 +58,43 @@ def read_stream(response):
         "usage": usage,
         "choices": [{"finish_reason": finish, "message": {"content": "".join(content)}}],
     }
+
+
+_PACE_LOCK = threading.Lock()
+_LAST_START = [float("-inf")]
+
+
+def setting(name, default, parse, low, high):
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = parse(raw)
+    except ValueError:
+        raise ValueError(f"{name} must be a number") from None
+    if not low <= value <= high:
+        raise ValueError(f"{name} must be between {low} and {high}")
+    return value
+
+
+def pace(rpm):
+    """Wait so request starts in this process are at least 60 / ``rpm`` seconds apart."""
+    if rpm is None:
+        return
+    with _PACE_LOCK:
+        wait = _LAST_START[0] + 60 / rpm - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _LAST_START[0] = time.monotonic()
+
+
+def retry_after(exc, rpm):
+    """Seconds to wait after HTTP 429: the server's Retry-After, else one pacing interval."""
+    try:
+        seconds = float(exc.headers.get("Retry-After", ""))
+    except (TypeError, ValueError, AttributeError):
+        seconds = 60 / rpm if rpm else 60
+    return min(max(seconds, 1), 300)
 
 
 def generate(prompt, output_model, timeout, *, max_tokens_override=None, temperature=None):
@@ -119,18 +158,27 @@ def generate(prompt, output_model, timeout, *, max_tokens_override=None, tempera
         },
         method="POST",
     )
-    try:
-        with build_opener(NoRedirects()).open(request, timeout=timeout) as response:
-            if streaming:
-                envelope = read_stream(response)
-                raw = b""
-            else:
-                raw = response.read(2_000_001)
-    except HTTPError as exc:
-        # Upstream error bodies can contain credentials or request headers.
-        raise ValueError(f"Gateway request failed with HTTP {exc.code}") from None
-    except (URLError, TimeoutError, OSError, HTTPException):
-        raise ValueError("Gateway connection failed or timed out") from None
+    # Keys with a requests-per-minute quota: pace request starts and retry rate refusals.
+    rpm = setting("EXPANDER_GATEWAY_RPM", None, float, 0.1, 10_000)
+    retries = setting("EXPANDER_GATEWAY_RATE_RETRIES", 5, int, 0, 20)
+    for attempt in range(retries + 1):
+        pace(rpm)
+        try:
+            with build_opener(NoRedirects()).open(request, timeout=timeout) as response:
+                if streaming:
+                    envelope = read_stream(response)
+                    raw = b""
+                else:
+                    raw = response.read(2_000_001)
+            break
+        except HTTPError as exc:
+            if exc.code == 429 and attempt < retries:
+                time.sleep(retry_after(exc, rpm))
+                continue
+            # Upstream error bodies can contain credentials or request headers.
+            raise ValueError(f"Gateway request failed with HTTP {exc.code}") from None
+        except (URLError, TimeoutError, OSError, HTTPException):
+            raise ValueError("Gateway connection failed or timed out") from None
     if len(raw) > 2_000_000:
         raise ValueError("Gateway response exceeded the size limit")
     try:

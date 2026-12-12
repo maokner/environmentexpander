@@ -29,6 +29,9 @@ You can also pass `--key-file`, `--base-url`, and `--model` to `recommend` or `b
 
 `EXPANDER_GATEWAY_MAX_TOKENS` bounds requested output tokens.
 `EXPANDER_GATEWAY_STREAM=1` collects structured content from server-sent events, discards reasoning deltas, and preserves reported usage.
+`EXPANDER_GATEWAY_RPM` spaces request starts in one process for keys with a requests-per-minute quota.
+An HTTP 429 refusal waits for the server's `Retry-After`, else one pacing interval or a minute, and retries at most `EXPANDER_GATEWAY_RATE_RETRIES` times (default 5).
+Other failures are never retried.
 `EXPANDER_GATEWAY_THINKING` optionally accepts `enabled` or `disabled` when supported by the provider.
 Incomplete, truncated, malformed, oversized, redirected, or failed responses do not publish accepted generation output.
 Gateway error bodies are not echoed because they can contain sensitive request details.
