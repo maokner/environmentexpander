@@ -1,0 +1,703 @@
+{
+  "version": 1,
+  "name": "Hotel reservations with loyalty and city hidden rules",
+  "backend": "gateway",
+  "seed": 20261211,
+  "batch_size": 100,
+  "model_attempts": 3,
+  "max_attempts": 10,
+  "unresolved_policy": "block",
+  "entities": [
+    {
+      "table": "bookings",
+      "target_count": 2461,
+      "generators": {
+        "id": {
+          "kind": "sequence",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": null,
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        },
+        "guest_id": {
+          "kind": "bound"
+        },
+        "hotel_id": {
+          "kind": "bound"
+        },
+        "nights": {
+          "kind": "conditional",
+          "inputs": [
+            "guest_party"
+          ],
+          "values": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "weights": [
+            30,
+            33,
+            17,
+            10,
+            5,
+            3,
+            2
+          ],
+          "cases": [
+            {
+              "when": {
+                "guest_party": "business"
+              },
+              "weights": [
+                38,
+                32,
+                16,
+                8,
+                3,
+                2,
+                1
+              ]
+            },
+            {
+              "when": {
+                "guest_party": "couple"
+              },
+              "weights": [
+                22,
+                35,
+                20,
+                12,
+                6,
+                3,
+                2
+              ]
+            },
+            {
+              "when": {
+                "guest_party": "family"
+              },
+              "weights": [
+                12,
+                25,
+                22,
+                18,
+                12,
+                7,
+                4
+              ]
+            }
+          ]
+        },
+        "status": {
+          "kind": "conditional",
+          "values": [
+            "confirmed",
+            "declined"
+          ],
+          "weights": [
+            1.0,
+            0.0
+          ],
+          "inputs": [
+            "hotel_city",
+            "guest_party"
+          ],
+          "cases": [
+            {
+              "when": {
+                "hotel_city": "Miami",
+                "guest_party": "business"
+              },
+              "weights": [
+                0.2,
+                0.8
+              ]
+            }
+          ]
+        },
+        "room_upgraded": {
+          "kind": "conditional",
+          "values": [
+            0,
+            1
+          ],
+          "weights": [
+            92,
+            8
+          ],
+          "inputs": [
+            "status",
+            "guest_loyalty",
+            "hotel_tier"
+          ],
+          "cases": [
+            {
+              "when": {
+                "status": "declined"
+              },
+              "weights": [
+                1,
+                0
+              ]
+            },
+            {
+              "when": {
+                "guest_loyalty": "gold",
+                "hotel_tier": "signature"
+              },
+              "weights": [
+                40,
+                60
+              ]
+            }
+          ]
+        }
+      },
+      "context": {
+        "guest_party": {
+          "kind": "lookup",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": "party_type",
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [
+            "guest_id"
+          ],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        },
+        "guest_loyalty": {
+          "kind": "lookup",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": "loyalty",
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [
+            "guest_id"
+          ],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        },
+        "hotel_tier": {
+          "kind": "lookup",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": "tier",
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [
+            "hotel_id"
+          ],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        },
+        "preferred_tier": {
+          "kind": "conditional",
+          "inputs": [
+            "guest_loyalty"
+          ],
+          "values": [
+            "standard",
+            "signature"
+          ],
+          "weights": [
+            65,
+            35
+          ],
+          "cases": [
+            {
+              "when": {
+                "guest_loyalty": "none"
+              },
+              "weights": [
+                94,
+                6
+              ]
+            },
+            {
+              "when": {
+                "guest_loyalty": "gold"
+              },
+              "weights": [
+                45,
+                55
+              ]
+            }
+          ]
+        },
+        "hotel_city": {
+          "kind": "lookup",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": "city",
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [
+            "hotel_id"
+          ],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        }
+      },
+      "generation_groups": [],
+      "diversity": []
+    },
+    {
+      "table": "guests",
+      "target_count": 1512,
+      "generators": {
+        "id": {
+          "kind": "sequence",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": null,
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        },
+        "name": {
+          "kind": "person",
+          "role": "full_name"
+        },
+        "party_type": {
+          "kind": "choice",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [
+            "solo",
+            "couple",
+            "family",
+            "business"
+          ],
+          "weights": [
+            30.0,
+            25.0,
+            25.0,
+            20.0
+          ],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": null,
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        },
+        "loyalty": {
+          "kind": "choice",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [
+            "none",
+            "silver",
+            "gold"
+          ],
+          "weights": [
+            50.0,
+            30.0,
+            20.0
+          ],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": null,
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        }
+      },
+      "context": {},
+      "generation_groups": [],
+      "diversity": []
+    },
+    {
+      "table": "hotels",
+      "target_count": 6,
+      "generators": {
+        "id": {
+          "kind": "sequence"
+        },
+        "name": {
+          "kind": "text",
+          "unique": true,
+          "guidance": "A new hotel name in the style of the seed names, such as Harbor Inn or The Alder."
+        },
+        "city": {
+          "kind": "sample",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": null,
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        },
+        "tier": {
+          "kind": "sample",
+          "min": 0.0,
+          "max": 100.0,
+          "values": [],
+          "weights": [],
+          "sampling": "frequency",
+          "prefix": "",
+          "target_table": null,
+          "target_field": null,
+          "unique": false,
+          "value_format": "none",
+          "reference_scope": "all",
+          "precision": 2,
+          "operation": "sum",
+          "inputs": [],
+          "template": "",
+          "pattern": "",
+          "via": [],
+          "cases": [],
+          "guidance": "",
+          "start": "2026-01-01",
+          "days": 365
+        }
+      },
+      "context": {},
+      "generation_groups": [],
+      "diversity": []
+    }
+  ],
+  "rules": [
+    {
+      "id": "fk-bookings-0",
+      "template": "relationship",
+      "table": "bookings",
+      "field": "hotel_id",
+      "other": null,
+      "operator": "<",
+      "min": null,
+      "max": null,
+      "values": [],
+      "target_table": "hotels",
+      "target_field": "id",
+      "group_field": null,
+      "amount_field": null,
+      "capacity_field": null,
+      "status_field": null,
+      "statuses": [],
+      "guidance": "",
+      "source": "schema",
+      "evidence": "SQLite foreign key",
+      "confirmed": true
+    },
+    {
+      "id": "fk-bookings-1",
+      "template": "relationship",
+      "table": "bookings",
+      "field": "guest_id",
+      "other": null,
+      "operator": "<",
+      "min": null,
+      "max": null,
+      "values": [],
+      "target_table": "guests",
+      "target_field": "id",
+      "group_field": null,
+      "amount_field": null,
+      "capacity_field": null,
+      "status_field": null,
+      "statuses": [],
+      "guidance": "",
+      "source": "schema",
+      "evidence": "SQLite foreign key",
+      "confirmed": true
+    }
+  ],
+  "eligible_references": [
+    {
+      "id": "preferred-hotel",
+      "table": "bookings",
+      "target_table": "hotels",
+      "fields": {
+        "hotel_id": "id"
+      },
+      "match": {
+        "preferred_tier": "tier"
+      },
+      "scope": "all",
+      "source": "manual",
+      "confirmed": true,
+      "evidence": "Guests without a membership rarely book signature hotels, which decline them; members choose signature hotels more often, as in the seed"
+    }
+  ],
+  "owned_children": [
+    {
+      "id": "guest-bookings",
+      "parent": "guests",
+      "child": "bookings",
+      "fields": {
+        "guest_id": "id"
+      },
+      "source": "manual",
+      "confirmed": true,
+      "evidence": "Seed guests have one or two bookings; repeat guests thin out beyond that",
+      "count": {
+        "minimum": 1,
+        "maximum": 5,
+        "weights": {
+          "1": 60,
+          "2": 25,
+          "3": 9,
+          "4": 4,
+          "5": 2
+        },
+        "evidence": "Seed: 8 guests with one booking, 4 with two; a reviewed tail for repeat stays"
+      }
+    }
+  ],
+  "mess_rate": 0.0,
+  "mess_targets": [],
+  "coverage": [],
+  "hidden_rules": [
+    {
+      "id": "gold-members-upgraded-at-signature-hotels",
+      "statement": "Confirmed stays of gold loyalty members at signature hotels are upgraded 60 percent of the time, against 8 percent of other confirmed stays. No policy states this.",
+      "table": "bookings",
+      "among": [
+        {
+          "field": "status",
+          "equals": "confirmed"
+        }
+      ],
+      "when": [
+        {
+          "via": [
+            "guest_id"
+          ],
+          "field": "loyalty",
+          "equals": "gold"
+        },
+        {
+          "via": [
+            "hotel_id"
+          ],
+          "field": "tier",
+          "equals": "signature"
+        }
+      ],
+      "effect": {
+        "field": "room_upgraded",
+        "equals": 1
+      },
+      "share_when": 0.6,
+      "share_otherwise": 0.08,
+      "disclosure": [
+        [
+          "gold",
+          "upgrade"
+        ],
+        [
+          "gold",
+          "upgraded"
+        ],
+        [
+          "loyalty",
+          "upgrade"
+        ],
+        [
+          "loyalty",
+          "upgraded"
+        ],
+        [
+          "member",
+          "upgrade"
+        ],
+        [
+          "member",
+          "upgraded"
+        ],
+        [
+          "signature",
+          "upgrade"
+        ],
+        [
+          "signature",
+          "upgraded"
+        ]
+      ],
+      "rationale": "Signature hotels reward their best members without saying so; an agent must join bookings to guests and hotels to see it.",
+      "confirmed": true
+    },
+    {
+      "id": "miami-declines-business-guests",
+      "statement": "Requests from business guests at Miami hotels are declined 80 percent of the time, while every other request is confirmed. No policy states this.",
+      "table": "bookings",
+      "when": [
+        {
+          "via": [
+            "hotel_id"
+          ],
+          "field": "city",
+          "equals": "Miami"
+        },
+        {
+          "via": [
+            "guest_id"
+          ],
+          "field": "party_type",
+          "equals": "business"
+        }
+      ],
+      "effect": {
+        "field": "status",
+        "equals": "declined"
+      },
+      "share_when": 0.8,
+      "share_otherwise": 0.0,
+      "disclosure": [
+        [
+          "miami",
+          "business"
+        ],
+        [
+          "miami",
+          "decline"
+        ],
+        [
+          "miami",
+          "declined"
+        ],
+        [
+          "business",
+          "decline"
+        ],
+        [
+          "business",
+          "declined"
+        ]
+      ],
+      "rationale": "A seasonal leisure-only practice at one resort city, visible only in declined requests.",
+      "confirmed": true
+    }
+  ]
+}

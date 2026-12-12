@@ -20,6 +20,30 @@ See [the November 19 acceptance notes](docs/acceptance-2026-11-19.md) for the co
 Recipes can plant reviewed hidden rules, such as an unwritten upgrade practice, and the build proves each one is planted, discoverable from the data and absent from agent-facing text.
 See [planted hidden rules](docs/recipes.md#planted-hidden-rules) and [the November 25 hotel demo](docs/hidden-rules-2026-11-25.md), which runs with `.venv/bin/python scripts/demo_hidden_rules.py`.
 
+## Published datasets
+
+The December 11 release is ten public datasets on Hugging Face, all under the MIT license.
+Each one holds an expanded SQLite environment, agent tool schemas, a policy, a standard-library Python tool package, and the build receipts.
+Every dataset with planted hidden rules keeps them in `ground_truth/`, which is for graders and must stay out of the agent's context.
+The `-subtle` datasets plant the same rules at weaker rates, and the `-control` datasets use the same recipe with every planted case removed.
+
+| Dataset | Seed | Tools | Hidden rules |
+| --- | --- | --- | --- |
+| [hotel-upgrades](https://huggingface.co/datasets/mokner99/environmentexpander-hotel-upgrades-20261211) | Hotel prototype | 8 | Couples are upgraded more often; signature hotels decline guests without a loyalty membership |
+| [hotel-loyalty-city](https://huggingface.co/datasets/mokner99/environmentexpander-hotel-loyalty-city-20261211) | Hotel prototype | 8 | Gold members are upgraded at signature hotels; Miami hotels decline business guests |
+| [hotel-subtle](https://huggingface.co/datasets/mokner99/environmentexpander-hotel-subtle-20261211) | Hotel prototype | 8 | The hotel-upgrades rules at weaker rates |
+| [hotel-control](https://huggingface.co/datasets/mokner99/environmentexpander-hotel-control-20261211) | Hotel prototype | 8 | None |
+| [chinook-store](https://huggingface.co/datasets/mokner99/environmentexpander-chinook-store-20261211) | [Chinook](https://github.com/lerocha/chinook-database) | 14 | New customers in Brazil and Germany go to fixed support agents 90 percent of the time |
+| [chinook-subtle](https://huggingface.co/datasets/mokner99/environmentexpander-chinook-subtle-20261211) | Chinook | 14 | The same routing 60 percent of the time |
+| [chinook-control](https://huggingface.co/datasets/mokner99/environmentexpander-chinook-control-20261211) | Chinook | 14 | None |
+| [northwind-trading](https://huggingface.co/datasets/mokner99/environmentexpander-northwind-trading-20261211) | [Northwind SQLite](https://github.com/jpwhite3/northwind-SQLite3) | 11 | Order lines to Brazil get 10 percent off; Beverages lines get 5 percent off |
+| [northwind-control](https://huggingface.co/datasets/mokner99/environmentexpander-northwind-control-20261211) | Northwind SQLite | 11 | None |
+| [tau2-telecom](https://huggingface.co/datasets/mokner99/environmentexpander-tau2-telecom-20261211) | tau² telecom | 13 | None; 4 customers expanded to 254 in three builds that load into the pinned tau² tools |
+
+`scripts/build_tool_datasets.py` builds and packages the nine tool datasets, and `scripts/package_telecom_release.py` packages the accepted telecom release.
+`scripts/publish_datasets.py --check` checks every package, and `--token-file PATH --public` uploads each one, verifies a fresh download against its file hashes and only then makes it public.
+The tau² retail expansion is not in this release, because its generated customers share ZIP codes more often than the seed's.
+
 ## Install
 
 Python 3.11+ is supported for the application.
