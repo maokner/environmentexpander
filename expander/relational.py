@@ -214,6 +214,47 @@ def validate_relationships(recipe, schema):
                     f"{rule.id}: count.each must name an unfiltered bundle reference of {rule.child}"
                 )
             each[rule.child] = rule
+            child = entities[rule.child]
+            field = rule.count.variant_field
+            if field in child.context:
+                if child.context[field].kind != "bound":
+                    raise ValueError(f"{rule.id}: a variant context must be kind bound")
+            elif field:
+                bind(rule.child, [field], rule.id)
+            if rule.count.keep and rule.count.keep not in child.generators | child.context:
+                raise ValueError(f"{rule.id}: keep must name a field or context of {rule.child}")
+            if rule.count.keep and ownership.rules[rule.child]:
+                raise ValueError(f"{rule.id}: kept children cannot own children of their own")
+    owned = {rule.id: rule for rule in recipe.owned_children}
+    for rule in recipe.owned_children:
+        for case in rule.count.cases:
+            for name in case.when:
+                other = owned.get(name)
+                if (
+                    other is None
+                    or other is rule
+                    or other.parent != rule.parent
+                    or other.count.each
+                    or other.count.cases
+                ):
+                    raise ValueError(
+                        f"{rule.id}: count cases read another weighted relationship of "
+                        f"{rule.parent}, not {name}"
+                    )
+    for entity in recipe.entities:
+        for name, gen in entity.context.items():
+            other = owned.get(gen.relationship) if gen.kind == "child_count" else None
+            if gen.kind == "child_count" and (
+                other is None or entity.table not in (other.parent, other.child) or other.count.keep
+            ):
+                raise ValueError(
+                    f"{entity.table}.{name}: child_count must name a planned relationship "
+                    "that this table owns or belongs to"
+                )
+        for order in entity.date_orders:
+            for via, field in ((order.field_via, order.field), (order.via, order.after)):
+                target = lookup_path(tables, entity.table, via)[-1][1] if via else entity.table
+                check_fields(target, [field])
     for entity in recipe.entities:
         if (entity.target_count is None) != (entity.table in each):
             raise ValueError(
@@ -349,6 +390,46 @@ def plan_counts(rule, parents, children, observed, rng):
     for i in rng.sample(eligible, abs(difference) - sum(moves)):
         moves[i] += 1
     return [n + step * move for n, move in zip(counts, moves, strict=True)]
+
+
+def plan_case_counts(rule, children, slot_weights, rng):
+    """Counts per parent from each parent's own weights, adjusted to the exact child budget.
+
+    Each parent keeps a count between the lowest and highest counts its weights name, so a
+    parent whose case allows only zero children keeps zero.
+    """
+    supports = [sorted(weights) for weights in slot_weights]
+    lows = [support[0] for support in supports]
+    highs = [support[-1] for support in supports]
+    if not sum(lows) <= children <= sum(highs):
+        raise ValueError(
+            f"{rule.id}: the weighted counts allow {sum(lows)} to {sum(highs)} new "
+            f"{rule.child} rows, requested {children}"
+        )
+    counts = [
+        rng.choices(list(weights), weights=list(weights.values()), k=1)[0]
+        for weights in slot_weights
+    ]
+    difference = children - sum(counts)
+    parents = len(counts)
+    for slot in rng.sample(range(parents), parents):
+        if not difference:
+            return counts
+        support, current = supports[slot], counts[slot]
+        goal = current + difference
+        if difference > 0:
+            index = max(0, bisect_right(support, goal) - 1)
+        else:
+            index = min(len(support) - 1, bisect_left(support, goal))
+        counts[slot] = support[index]
+        difference -= counts[slot] - current
+    while difference:
+        step = 1 if difference > 0 else -1
+        room = [i for i in range(parents) if lows[i] <= counts[i] + step <= highs[i]]
+        for i in rng.sample(room, min(len(room), abs(difference))):
+            counts[i] += step
+            difference -= step
+    return counts
 
 
 def histogram(counts):
@@ -788,14 +869,31 @@ def each_errors(db, seed_db, rule, reference, ownership, generated):
         if key not in seed_keys and None not in key:
             by_root[root_identity(db, ownership, target, row)].append(key)
     errors = []
+    variants = rule.count.variants or [None]
+    field = rule.count.variant_field
     for key, record in generated.items():
         root = root_identity(db, ownership, rule.parent, record.parent)
-        expected = sorted(by_root.get(root, []), key=repr)
-        actual = sorted(
-            (tuple(child[name] for name in reference.fields) for child in record.children),
+        expected = sorted(
+            ((values, variant) for variant in variants for values in by_root.get(root, [])),
             key=repr,
         )
-        if actual != expected:
+        actual = sorted(
+            (
+                (
+                    tuple(child[name] for name in reference.fields),
+                    child.get(field) if field else None,
+                )
+                for child in record.children
+            ),
+            key=repr,
+        )
+        if rule.count.keep:
+            # Kept children use each drawn row and variant at most once.
+            if len(set(actual)) != len(actual) or not set(actual) <= set(expected):
+                errors.append(
+                    (key, f"children repeat or leave the bundle's {target} rows and variants")
+                )
+        elif actual != expected:
             errors.append((key, f"children do not reference each {target} in the bundle once"))
     return errors
 

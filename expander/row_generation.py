@@ -247,16 +247,50 @@ class RowSampler:
                 spread = (sum((v - mean) ** 2 for v in numbers) / (len(numbers) - 1)) ** 0.5
                 integral = all(isinstance(v, int) for v in numbers)
                 self.number_bounds[field] = (min(numbers), max(numbers), spread, integral)
-        # Date orders that hold in every seed row, such as a bill after its account opens.
+        # Date orders that hold in every seed row, such as a bill after its account opens,
+        # and reviewed orders, whose sides may follow foreign keys.
         self.orders = [
             (
                 order["field"],
                 order["after"],
+                None,
                 foreign_key_path(db, entity.table, order["via"]) if order["via"] else None,
+                "unlike the seed",
             )
             for order in table.get("profile", {}).get("temporal_orders", [])
             if order["field"] in entity.generators
+        ] + [
+            (
+                order.field,
+                order.after,
+                foreign_key_path(db, entity.table, order.field_via) if order.field_via else None,
+                foreign_key_path(db, entity.table, order.via) if order.via else None,
+                "against a reviewed order",
+            )
+            for order in entity.date_orders
         ]
+        # Values drawn once per bundle for rows that share key fields, such as an account plan.
+        self.shared_fields = {
+            name: gen for name, gen in (entity.generators | entity.context).items() if gen.shared
+        }
+        self.shared_values = {}
+        self.shared_bundle = None
+        # Parent fields that children read through lookups, derived before the children.
+        self.read_by_children = set()
+        values = entity.generators | entity.context
+        for rule in recipe.owned_children:
+            if rule.parent != entity.table:
+                continue
+            child = next(e for e in recipe.entities if e.table == rule.child)
+            for gen in (child.generators | child.context).values():
+                if gen.kind == "lookup" and gen.via[0] in rule.fields:
+                    name = gen.via[1] if len(gen.via) > 1 else gen.target_field
+                    if name in values and values[name].kind in {
+                        "derived",
+                        "conditional",
+                        "lookup",
+                    }:
+                        self.read_by_children.add(name)
         roles = {f: g.role for f, g in entity.generators.items() if g.kind == "person"}
         self.people = None
         if roles:
@@ -316,7 +350,7 @@ class RowSampler:
                 {
                     name: generate_value(db, entity.table, None, g, 0, rng)
                     for name, g in entity.context.items()
-                    if g.kind not in {"derived", "conditional", "lookup", "bound"}
+                    if g.kind not in {"derived", "conditional", "lookup", "bound", "child_count"}
                 }
             )
         for index, group in enumerate(entity.generation_groups):
@@ -347,11 +381,14 @@ class RowSampler:
                 candidate.update(zip(fields, values, strict=True))
         for candidate, binding in zip(candidates, bindings, strict=True):
             candidate.update(binding)
+            self.planned_counts(candidate)
             for index, group in enumerate(entity.generation_groups):
                 if group.mode == "sample" and group.match:
                     candidate.update(self.matched_sample(index, group, candidate))
             candidate.pop("@siblings", None)
+            candidate.pop("@counts", None)
             self.vary(candidate)
+            self.share(candidate)
             for reference in self.references:
                 self.derive_for(candidate, reference.rule.match)
                 candidate.update(reference.sample(candidate, rng))
@@ -421,9 +458,16 @@ class RowSampler:
                     candidate[field] = (
                         None if missing and self.rng.random() < missing else person[gen.role]
                     )
-        for group in self.entity.generation_groups:
+        for index, group in enumerate(self.entity.generation_groups):
             if group.mode == "sample" and group.jitter_days:
-                self.jitter(candidate, group.fields, group.jitter_days)
+                shared = (
+                    ("@jitter", index, tuple(candidate.get(f) for f in group.jitter_by))
+                    if group.jitter_by
+                    else None
+                )
+                self.jitter(
+                    candidate, group.fields, group.jitter_days, group.jitter_direction, shared
+                )
         for field, gen in self.entity.generators.items():
             if gen.jitter_days and field in candidate:
                 self.jitter(candidate, [field], gen.jitter_days)
@@ -455,8 +499,13 @@ class RowSampler:
         moved = min(high, max(low, moved))
         return round(moved) if integral else round(moved, gen.precision)
 
-    def jitter(self, candidate, fields, days):
-        """Move every date among ``fields`` by one offset that keeps each inside its seed range."""
+    def jitter(self, candidate, fields, days, direction="both", shared=None):
+        """Move every date among ``fields`` by one offset that keeps each inside its seed range.
+
+        A ``shared`` key gives every row with that key the same offset, drawn once in the
+        allowed direction without the seed-range limit, such as one billing cycle day for all
+        of a customer's bills.
+        """
         dated = {}
         for field in fields:
             day = parse_temporal(candidate.get(field))
@@ -464,33 +513,73 @@ class RowSampler:
                 dated[field] = day
         if not dated:
             return
-        low = max([-days] + [(self.date_bounds[f][0] - d).days for f, d in dated.items()])
-        high = min([days] + [(self.date_bounds[f][1] - d).days for f, d in dated.items()])
-        if low > high:
-            return
-        offset = self.rng.randint(low, high)
+        low = -days if direction != "later" else 0
+        high = days if direction != "earlier" else 0
+        if shared is not None:
+            cache = self.bundle_cache()
+            if shared not in cache:
+                cache[shared] = self.rng.randint(low, high)
+            offset = cache[shared]
+        else:
+            low = max([low] + [(self.date_bounds[f][0] - d).days for f, d in dated.items()])
+            high = min([high] + [(self.date_bounds[f][1] - d).days for f, d in dated.items()])
+            if low > high:
+                return
+            offset = self.rng.randint(low, high)
         for field in dated:
             candidate[field] = shift_temporal(candidate[field], offset)
+
+    def bundle_cache(self):
+        """Values shared within the current bundle, or the whole table outside bundles."""
+        if self.shared_bundle is not self.bundle:
+            self.shared_values, self.shared_bundle = {}, self.bundle
+        return self.shared_values
+
+    def share(self, candidate):
+        """Reuse the first value drawn for rows with the same shared key fields."""
+        if not self.shared_fields:
+            return
+        cache = self.bundle_cache()
+        for name, gen in self.shared_fields.items():
+            key = (name, tuple(candidate.get(field) for field in gen.shared))
+            candidate[name] = cache.setdefault(key, candidate.get(name))
+
+    def planned_counts(self, candidate):
+        """Fill child_count contexts from the planned counts bound to this candidate."""
+        for name, gen in self.entity.context.items():
+            if gen.kind != "child_count":
+                continue
+            counts = candidate.get("@counts", {})
+            if gen.relationship in counts:
+                candidate[name] = counts[gen.relationship]
+            elif candidate.get("@siblings") is not None:
+                candidate[name] = candidate["@siblings"]
+            else:
+                raise ValueError(
+                    f"{self.entity.table}.{name}: no planned count for {gen.relationship}"
+                )
 
     def check_orders(self, candidate):
         if not self.orders:
             return
         staged = self.bundle.rows if self.bundle is not None else None
         find = find_in(self.db, staged)
-        for field, after, path in self.orders:
-            value = temporal_key(candidate.get(field))
-            if value is None:
+        label = self.entity.table
+        for field, after, field_path, path, reason in self.orders:
+            try:
+                value = (
+                    follow(field_path, candidate, find, f"{label}.{field}")[field]
+                    if field_path
+                    else candidate.get(field)
+                )
+                other = follow(path, candidate, find, f"{label}.{field}")[after] if path else None
+            except ValueError:
                 continue
-            if path is None:
+            if not path:
                 other = candidate.get(after)
-            else:
-                try:
-                    other = follow(path, candidate, find, f"{self.entity.table}.{field}")[after]
-                except ValueError:
-                    continue
-            other = temporal_key(other)
-            if other is not None and value < other:
-                raise ValueError(f"{self.entity.table}.{field} precedes {after}, unlike the seed")
+            value, other = temporal_key(value), temporal_key(other)
+            if value is not None and other is not None and value < other:
+                raise ValueError(f"{label}.{field} precedes {after}, {reason}")
 
     def matched_sample(self, index, group, candidate):
         """Sample a whole seed row whose matched fields equal this candidate's bound values."""
@@ -559,6 +648,10 @@ class RowSampler:
         if self.early:
             derive_fields(candidate, self.entity, self.writable, self.rng, only=self.early)
             candidate.setdefault("@early", set()).update(self.early)
+        if self.read_by_children:
+            # Children look these up through their owner, such as a line reading the
+            # account status.
+            self.derive_for(candidate, self.read_by_children)
 
     def derive(self, candidate):
         if self.lookup_paths:

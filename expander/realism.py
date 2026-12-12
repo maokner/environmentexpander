@@ -12,7 +12,10 @@ import re
 from collections import Counter
 
 from .database import quote as q
+from .fidelity import PASS_AUC, bucket, shape, two_sample
 from .recipe import column_role
+from .record_generation import find_in, follow, foreign_key_path
+from .relational import lookup_path
 from .seed_profile import parse_temporal, temporal_key
 from .spec import PATTERN_CLASSES
 
@@ -27,6 +30,12 @@ MAX_SEED_REUSE = 0.5
 MIN_RATE_ROWS = 20
 NULL_SLACK = 0.02
 MAX_COPY_BREAKS = 0.001
+# The classifier needs this many seed rows to say anything; categories have few values.
+MIN_CLASSIFIER_ROWS = 100
+# Below this many seed rows the seed's missing mass is too uncertain to judge novelty.
+MIN_NOVELTY_ROWS = 30
+NOVELTY_SLACK = 0.02
+MAX_CATEGORIES = 30
 PLACEHOLDER_PREFIX = "expanded-"
 PLACEHOLDER_DOMAINS = re.compile(
     r"@(?:[^@]+\.)?(?:example\.(?:com|org|net)|test\.com|invalid|test)\Z", re.IGNORECASE
@@ -47,6 +56,45 @@ def key_regex(scheme):
         )
         + r"\Z"
     )
+
+
+def from_person(entities, tables, table, field, depth=0):
+    """Whether a field holds a person's own value, such as a line numbered from a contact phone.
+
+    Person values are real-world contact data rather than system keys, so they keep their
+    own formats. A lookup reads a person field, ``advance`` steps from one, and ``choose``
+    picks among person values.
+    """
+    gen = (entities[table].generators | entities[table].context).get(field)
+    if gen is None or depth > 10:
+        return False
+    if gen.kind == "person":
+        return True
+    if gen.kind == "lookup":
+        target = lookup_path(tables, table, gen.via)[-1][1]
+        return from_person(entities, tables, target, gen.target_field, depth + 1)
+    if gen.kind == "derived" and gen.operation == "advance":
+        return from_person(entities, tables, table, gen.inputs[0], depth + 1)
+    if gen.kind == "derived" and gen.operation == "choose":
+        return all(from_person(entities, tables, table, f, depth + 1) for f in gen.inputs[1:])
+    return False
+
+
+def order_pairs(db, table, rows, field, field_via, after, via):
+    """(field, after) values per generated row, following foreign keys on either side."""
+    find = find_in(db)
+
+    def read(row, path, name):
+        if not path:
+            return row.get(name)
+        try:
+            return follow(path, row, find, f"{table}.{name}")[name]
+        except ValueError:
+            return None
+
+    field_path = foreign_key_path(db, table, field_via) if field_via else None
+    after_path = foreign_key_path(db, table, via) if via else None
+    return [(read(r, field_path, field), read(r, after_path, after)) for r in rows]
 
 
 def rows_of(db, table):
@@ -107,7 +155,7 @@ def realism_audit(db, seed_db, schema, recipe):
         for column in writable:
             field = column["name"]
             scheme = facts.get(field, {}).get("key_scheme")
-            if scheme and field not in foreign and entity.generators[field].kind != "person":
+            if scheme and field not in foreign and not from_person(entities, tables, name, field):
                 regex = key_regex(scheme)
                 bad = [
                     r[field]
@@ -303,6 +351,25 @@ def realism_audit(db, seed_db, schema, recipe):
                 violations=len(bad),
                 examples=bad[:3],
             )
+        for order in entity.date_orders:
+            pairs = order_pairs(
+                db, name, rows, order.field, order.field_via, order.after, order.via
+            )
+            bad = [
+                (a, b)
+                for a, b in pairs
+                if temporal_key(a) and temporal_key(b) and temporal_key(a) < temporal_key(b)
+            ]
+            left = ".".join([*order.field_via, order.field])
+            right = ".".join([*order.via, order.after])
+            check(
+                checks,
+                f"reviewed_date_order:{left}>={right}",
+                not bad,
+                violations=len(bad),
+                examples=bad[:3],
+                evidence=order.evidence,
+            )
 
         # People have unique full names and emails that differ from the seed's.
         roles = {f: g.role for f, g in entity.generators.items() if g.kind == "person"}
@@ -341,6 +408,25 @@ def realism_audit(db, seed_db, schema, recipe):
                 repeated=repeats,
                 seed_emails=reused,
             )
+        # Business fields, compared by value shape, category, number bucket and date parts.
+        fields = [
+            c["name"]
+            for c in writable
+            if not (c["pk"] or c["unique"])
+            and c["name"] not in foreign
+            # People and copies of a parent's fields are judged in their own table.
+            and entity.generators[c["name"]].kind not in {"person", "lookup"}
+        ]
+        if fields and len(seed) >= MIN_NOVELTY_ROWS and rows:
+            real, generated = featurize(seed, rows, fields, facts)
+            # A shape the seed never shows separates rows perfectly, however rare it is.
+            reviewed = {f for f in fields if entity.generators[f].kind in {"choice", "conditional"}}
+            for key, result in novel_features(real, generated, reviewed).items():
+                check(checks, f"novel_values:{key}", result.pop("passed"), **result)
+            # A lexical classifier cannot tell generated rows from seed rows.
+            if len(seed) >= MIN_CLASSIFIER_ROWS:
+                result = classify(real, generated)
+                check(checks, "indistinguishable", result.pop("passed"), **result)
         report.append(
             {
                 "table": name,
@@ -350,6 +436,88 @@ def realism_audit(db, seed_db, schema, recipe):
             }
         )
     return {"passed": all(t["passed"] for t in report), "tables": report}
+
+
+def row_features(row, fields, facts, categorical):
+    features = {}
+    for field in fields:
+        value = row[field]
+        dated = facts.get(field, {}).get("temporal")
+        if value is None:
+            features[field] = "null"
+        elif field in categorical:
+            features[field] = repr(value)
+        elif dated and parse_temporal(value):
+            day = parse_temporal(value)
+            features[f"{field}:month"] = day.month
+            features[f"{field}:weekday"] = day.weekday()
+            features[f"{field}:time"] = value[11:13]
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            # Whole or fractional: 12.5 stored at two decimals is not a new precision.
+            whole = float(value).is_integer()
+            features[field] = f"{'-' if value < 0 else ''}{bucket(abs(value))}:{int(whole)}"
+        else:
+            features[field] = f"{shape(value)[:16]}:{len(str(value)) // 4}"
+    return features
+
+
+def featurize(seed, rows, fields, facts):
+    categorical = set()
+    for field in fields:
+        values = [r[field] for r in seed if r[field] is not None]
+        distinct = len(set(values))
+        if distinct <= MAX_CATEGORIES and distinct <= 0.5 * max(1, len(values)):
+            categorical.add(field)
+    real = [row_features(r, fields, facts, categorical) for r in seed]
+    generated = [row_features(r, fields, facts, categorical) for r in rows]
+    return real, generated
+
+
+def novel_features(real, generated, reviewed):
+    """Generated feature values the seed never shows, against the seed's own missing mass.
+
+    The Good-Turing estimate of how often a new seed row would show an unseen value is the
+    share of seed rows whose value occurs once. Fields whose values a reviewer listed are
+    exempt: a reviewed choice may add a value on purpose.
+    """
+    results = {}
+    keys = sorted({k for row in real for k in row} | {k for row in generated for k in row})
+    for key in keys:
+        if key.partition(":")[0] in reviewed:
+            continue
+        seen = Counter(row[key] for row in real if key in row)
+        values = [row[key] for row in generated if key in row]
+        if not values:
+            continue
+        size = sum(seen.values())
+        if not size:
+            results[key] = {"novel_share": 1.0, "limit": 0.0, "examples": values[:3]}
+            continue
+        missing = sum(1 for count in seen.values() if count == 1) / size
+        limit = missing + 3 * math.sqrt(missing * (1 - missing) / size) + NOVELTY_SLACK
+        novel = [v for v in values if v not in seen]
+        results[key] = {
+            "novel_share": round(len(novel) / len(values), 4),
+            "seed_missing_mass": round(missing, 4),
+            "limit": round(limit, 4),
+            "examples": [v for v, _ in Counter(novel).most_common(3)],
+        }
+    for result in results.values():
+        result["passed"] = result["novel_share"] <= result["limit"]
+    return results
+
+
+def classify(real, generated):
+    """Held-out AUC of a naive Bayes classifier over value shapes and categories."""
+    result = two_sample(real, generated, permutations=5)
+    return {
+        "auc": result["auc"],
+        "limit": PASS_AUC,
+        "rows_per_side": result["records_per_side"],
+        "null_auc_95th_percentile": result["null_auc_95th_percentile"],
+        "most_revealing": result["most_revealing_features"][:4],
+        "passed": result["passed"],
+    }
 
 
 def failures(result):

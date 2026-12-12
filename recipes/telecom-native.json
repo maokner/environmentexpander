@@ -11,7 +11,7 @@
       "generators": {
         "plan_id": {
           "kind": "sequence",
-          "prefix": "P-G"
+          "prefix": "P"
         },
         "position": {
           "kind": "sequence"
@@ -36,7 +36,7 @@
       "generators": {
         "device_id": {
           "kind": "sequence",
-          "prefix": "D-G"
+          "prefix": "D"
         },
         "position": {
           "kind": "sequence"
@@ -74,7 +74,8 @@
             "activated",
             "activation_date",
             "last_esim_transfer_date"
-          ]
+          ],
+          "jitter_days": 120
         }
       ]
     },
@@ -84,58 +85,42 @@
       "generators": {
         "customer_id": {
           "kind": "sequence",
-          "prefix": "C-G"
+          "prefix": "C"
         },
         "position": {
           "kind": "sequence"
         },
         "full_name": {
-          "kind": "derived",
-          "operation": "format",
-          "template": "{first} {last}",
-          "inputs": [
-            "first",
-            "last"
-          ]
+          "kind": "person",
+          "role": "full_name"
         },
         "date_of_birth": {
-          "kind": "date",
-          "start": "1950-01-01",
-          "days": 18250,
-          "value_format": "date"
+          "kind": "person",
+          "role": "birth_date"
         },
         "email": {
-          "kind": "derived",
-          "operation": "format",
-          "template": "{first|lower}.{last|lower}{tag}@example.com",
-          "inputs": [
-            "first",
-            "last",
-            "tag"
-          ],
-          "value_format": "email"
+          "kind": "person",
+          "role": "email"
         },
         "phone_number": {
           "kind": "pattern",
-          "pattern": "555-7##-####"
+          "pattern": "555-123-1###"
         },
         "street": {
-          "kind": "derived",
-          "operation": "format",
-          "template": "{number} {street_name}",
-          "inputs": [
-            "number",
-            "street_name"
-          ]
+          "kind": "person",
+          "role": "street_address"
         },
         "city": {
-          "kind": "sample"
+          "kind": "person",
+          "role": "city"
         },
         "state": {
-          "kind": "sample"
+          "kind": "person",
+          "role": "state"
         },
         "zip_code": {
-          "kind": "sample"
+          "kind": "person",
+          "role": "zip"
         },
         "account_status": {
           "kind": "sample"
@@ -150,102 +135,8 @@
           "kind": "sample"
         }
       },
-      "context": {
-        "first": {
-          "kind": "choice",
-          "values": [
-            "Avery",
-            "Blake",
-            "Carmen",
-            "Dana",
-            "Elliot",
-            "Farah",
-            "Gideon",
-            "Harper",
-            "Imani",
-            "Jonah",
-            "Keira",
-            "Luca",
-            "Mateo",
-            "Nadia",
-            "Orla",
-            "Priya",
-            "Quentin",
-            "Rosa",
-            "Soren",
-            "Talia",
-            "Umar",
-            "Vera",
-            "Wren",
-            "Xavier",
-            "Yara",
-            "Zane"
-          ]
-        },
-        "last": {
-          "kind": "choice",
-          "values": [
-            "Abbott",
-            "Brennan",
-            "Castillo",
-            "Dubois",
-            "Eriksen",
-            "Fontaine",
-            "Garza",
-            "Haddad",
-            "Ito",
-            "Jensen",
-            "Kowalski",
-            "Lindqvist",
-            "Moreau",
-            "Nakamura",
-            "Okafor",
-            "Petrov",
-            "Quinlan",
-            "Romero",
-            "Sato",
-            "Tanaka",
-            "Underwood",
-            "Valdez",
-            "Whitaker",
-            "Yilmaz"
-          ]
-        },
-        "tag": {
-          "kind": "integer",
-          "min": 10,
-          "max": 99
-        },
-        "number": {
-          "kind": "integer",
-          "min": 10,
-          "max": 9999
-        },
-        "street_name": {
-          "kind": "choice",
-          "values": [
-            "Maple Ave",
-            "Cedar Ln",
-            "Birch Rd",
-            "Willow Way",
-            "Elm St",
-            "Lakeview Dr",
-            "Hillcrest Blvd",
-            "Sunset Ave",
-            "Harbor St",
-            "Meadow Ct"
-          ]
-        }
-      },
+      "context": {},
       "generation_groups": [
-        {
-          "mode": "sample",
-          "fields": [
-            "city",
-            "state",
-            "zip_code"
-          ]
-        },
         {
           "mode": "sample",
           "fields": [
@@ -253,7 +144,8 @@
             "created_at",
             "last_extension_date",
             "goodwill_credit_used_this_year"
-          ]
+          ],
+          "jitter_days": 120
         }
       ]
     },
@@ -294,10 +186,14 @@
       "generators": {
         "line_id": {
           "kind": "sequence",
-          "prefix": "L-G"
+          "prefix": "L"
         },
         "position": {
-          "kind": "sequence"
+          "kind": "lookup",
+          "via": [
+            "device_id"
+          ],
+          "target_field": "position"
         },
         "customer_id": {
           "kind": "bound"
@@ -306,8 +202,13 @@
           "kind": "bound"
         },
         "phone_number": {
-          "kind": "pattern",
-          "pattern": "555-8##-####"
+          "kind": "derived",
+          "operation": "format",
+          "template": "555-123-{exchange}{subscriber}",
+          "inputs": [
+            "exchange",
+            "subscriber"
+          ]
         },
         "status": {
           "kind": "sample"
@@ -353,9 +254,33 @@
             "last_plan_change_date",
             "last_sim_replacement_date",
             "suspension_start_date"
-          ]
+          ],
+          "jitter_days": 180,
+          "jitter_by": [
+            "line_id"
+          ],
+          "jitter_direction": "earlier"
         }
-      ]
+      ],
+      "context": {
+        "exchange": {
+          "kind": "choice",
+          "values": [
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9"
+          ]
+        },
+        "subscriber": {
+          "kind": "pattern",
+          "pattern": "###"
+        }
+      }
     },
     {
       "table": "bill",
@@ -363,7 +288,7 @@
       "generators": {
         "bill_id": {
           "kind": "sequence",
-          "prefix": "B-G"
+          "prefix": "B"
         },
         "position": {
           "kind": "sequence"
@@ -407,6 +332,10 @@
             "customer_position": "customer_position"
           },
           "match_siblings": [
+            "customer_id"
+          ],
+          "jitter_days": 20,
+          "jitter_by": [
             "customer_id"
           ]
         }

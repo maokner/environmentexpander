@@ -15,6 +15,7 @@ from .relational import (
     owned_errors,
     owned_report,
     owned_snapshot,
+    plan_case_counts,
     plan_counts,
 )
 from .rules import violations
@@ -104,8 +105,36 @@ def plan_bundles(recipe, tables, seed, rng):
     families = defaultdict(list)
     plans = {}
     depth = {rule.id: len(ownership.ancestors(rule.parent)) for rule in recipe.owned_children}
-    for rule in sorted(recipe.owned_children, key=lambda r: depth[r.id]):
-        if rule.count.each:
+    # Rules whose count cases read sibling counts are planned after those siblings.
+    pending = sorted(
+        (rule for rule in recipe.owned_children if not rule.count.each), key=lambda r: depth[r.id]
+    )
+    while pending:
+        rule = next(
+            (
+                r
+                for r in pending
+                if all(name in plans for case in r.count.cases for name in case.when)
+            ),
+            None,
+        )
+        if rule is None:
+            raise ValueError("Count cases must read sibling counts that are planned first")
+        pending.remove(rule)
+        if rule.count.cases:
+            parents = added[rule.parent]
+            slot_weights = []
+            for slot in range(parents):
+                case = next(
+                    (
+                        c
+                        for c in rule.count.cases
+                        if all(plans[name][slot] == n for name, n in c.when.items())
+                    ),
+                    None,
+                )
+                slot_weights.append(case.weights if case else rule.count.weights)
+            plans[rule.id] = plan_case_counts(rule, added[rule.child], slot_weights, rng)
             continue
         records, _ = owned_snapshot(seed, rule)
         observed = histogram(len(record.children) for record in records.values())
@@ -129,8 +158,16 @@ def plan_bundles(recipe, tables, seed, rng):
         if target not in added or owner[target].id not in plans:
             raise ValueError(f"{rule.id}: count.each needs a planned count for {target}")
         per_root = Counter(root_slot(target, slot) for slot in range(added[target]))
-        counts = [per_root[root_slot(rule.parent, slot)] for slot in range(added[rule.parent])]
-        bad = [n for n in counts if not rule.count.minimum <= n <= rule.count.maximum]
+        # One child per drawn row and variant; with keep, this is each parent's maximum.
+        variants = len(rule.count.variants) or 1
+        counts = [
+            per_root[root_slot(rule.parent, slot)] * variants for slot in range(added[rule.parent])
+        ]
+        bad = [
+            n
+            for n in counts
+            if not rule.count.keep and not rule.count.minimum <= n <= rule.count.maximum
+        ]
         if bad:
             raise ValueError(
                 f"{rule.id}: per-reference counts {sorted(set(bad))} fall outside "
@@ -256,6 +293,12 @@ def grow_bundle(db, parent, families, samplers, recipe, rules, joined, planned, 
     remaining = parent.entity.target_count - parent.table["count"]
     every = [parent, *samplers.values()]
 
+    def planned_for(table, slot):
+        """Planned child counts of one new parent, which child_count contexts may read."""
+        return {
+            rule.id: counts[slot] for rule, counts in families.get(table, []) if not rule.count.keep
+        }
+
     def propose_subtree(sampler, row, slot, bundle, staged_counts):
         """Propose, derive and total every descendant of one proposed row."""
         sampler.derive_early(row)
@@ -267,16 +310,27 @@ def grow_bundle(db, parent, families, samplers, recipe, rules, joined, planned, 
                 raise ValueError(f"{rule.id}: null owned key")
             binding.update({field: row[key] for field, key in rule.copied_fields.items()})
             count = counts[slot]
+            dynamic = bool(rule.count.keep)
             # "@siblings" is not a column; matched sample groups may read it.
-            per_child = [dict(binding, **{"@siblings": count}) for _ in range(count)]
+            per_child = [
+                dict(binding, **{"@siblings": None if dynamic else count}) for _ in range(count)
+            ]
             if rule.count.each:
                 reference = next(r for r in solver.references if r.rule.id == rule.count.each)
                 pool = reference.staged_pool({})
-                if len(pool) != count:
+                variants = rule.count.variants or [None]
+                if len(pool) * len(variants) != count:
                     raise ValueError(f"{rule.id}: bundle has {len(pool)} rows, planned {count}")
-                for bound, values in zip(per_child, pool, strict=True):
+                # Variant by variant, so a bill lists every plan charge before any fee.
+                drawn = [(variant, values) for variant in variants for values in pool]
+                for bound, (variant, values) in zip(per_child, drawn, strict=True):
                     bound.update(zip(reference.rule.fields, values, strict=True))
-            if rule.position_field:
+                    if rule.count.variant_field:
+                        bound[rule.count.variant_field] = variant
+            first_slot = accepted[rule.child] + staged_counts[rule.child]
+            for index, bound in enumerate(per_child):
+                bound["@counts"] = {} if dynamic else planned_for(rule.child, first_slot + index)
+            if rule.position_field and not dynamic:
                 for position, bound in enumerate(per_child):
                     bound[rule.position_field] = position
             children = []
@@ -302,12 +356,27 @@ def grow_bundle(db, parent, families, samplers, recipe, rules, joined, planned, 
                     )
                     for child, values in zip(children, ordered, strict=True):
                         child.update(zip(fields, values, strict=True))
+            if dynamic:
+                # Candidates are derived first; those whose keep value is false are dropped,
+                # and the rest are numbered in order.
+                for child in children:
+                    solver.derive(child)
+                children = [child for child in children if child.get(rule.count.keep)]
+                if not rule.count.minimum <= len(children) <= rule.count.maximum:
+                    raise ValueError(
+                        f"{rule.id}: {len(children)} kept children fall outside "
+                        f"{rule.count.minimum} to {rule.count.maximum}"
+                    )
+                if rule.position_field:
+                    for position, child in enumerate(children):
+                        child[rule.position_field] = position
             subtrees = []
             for child in children:
                 child_slot = accepted[rule.child] + staged_counts[rule.child]
                 staged_counts[rule.child] += 1
                 subtrees.append(propose_subtree(solver, child, child_slot, bundle, staged_counts))
-                solver.derive(child)
+                if not dynamic:
+                    solver.derive(child)
                 bundle.rows[rule.child].append(child)
             for total in rule.totals:
                 value = aggregate(total, children)
@@ -353,7 +422,12 @@ def grow_bundle(db, parent, families, samplers, recipe, rules, joined, planned, 
             db.execute("SAVEPOINT bundle")
             changes = db.total_changes
             try:
-                row = parent.propose([slot], attempts, last_error)[0]
+                row = parent.propose(
+                    [slot],
+                    attempts,
+                    last_error,
+                    [{"@counts": planned_for(parent.entity.table, slot)}],
+                )[0]
                 bundle.rows[parent.entity.table].append(row)
                 nodes = propose_subtree(parent, row, slot, bundle, staged_counts)
                 parent.derive(row)

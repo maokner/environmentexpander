@@ -13,8 +13,15 @@ import random
 import re
 from collections import Counter, defaultdict
 
-from .retail_generation import sampling_tvd_bound, street_suffix
-from .retail_identity import PLACEHOLDER_DOMAINS, letters, matches, pattern_family
+from .retail_generation import address_shape, key_orders, sampling_tvd_bound, street_suffix
+from .retail_identity import (
+    PLACEHOLDER_DOMAINS,
+    RealisticIdentities,
+    decade_years,
+    letters,
+    matches,
+    pattern_family,
+)
 
 PASS_AUC = 0.6
 
@@ -142,9 +149,10 @@ def retail_user_features(user, orders):
 
 
 # Customer-facing personal fields. The seed fills them with placeholders: 30 first and 30
-# last names, every email at example.com and a suite number on every address. A release
-# with real-world identities departs from the seed here on purpose, so these features are
-# reported separately and the identity checks below judge them instead.
+# last names, every email at example.com, a suite number on every address and 20 street
+# names with five street types. A release with real-world identities departs from the seed
+# here on purpose, so these features are reported separately and the identity checks below
+# judge them instead.
 PERSONAL_FEATURES = (
     "name_shape",
     "first_name_length",
@@ -154,6 +162,7 @@ PERSONAL_FEATURES = (
     "email_local_shape",
     "email_from_name",
     "street_number_length",
+    "street_suffix",
     "suite_shape",
 )
 
@@ -264,6 +273,7 @@ def retail_fidelity(seed, generated, *, seed_value=0, permutations=20, personal=
 POPULATION_LIMITS = {
     "zip_sharing_max_difference": 0.08,
     "basket_repeat_max_difference": 0.03,
+    "history_repeat_max_difference": 0.03,
     "shared_address_max_rate": 0.001,
     "top_street_max_share": 0.02,
     "natural_variation_p_range": (0.001, 0.999),
@@ -323,6 +333,39 @@ def _subsampled(rng, records, size, measure, rounds):
     return sum(measure(rng.sample(records, size)) for _ in range(rounds)) / rounds
 
 
+def history_fingerprint(user, orders):
+    """A customer's history without identifiers or values: the wallet's payment method
+    types, brands and gift card balances, and per order its status, basket size, which
+    stored method paid and how the shipping address differs from the profile's."""
+    methods = list(user["payment_methods"])
+    return (
+        tuple(
+            (p["source"], p.get("brand"), p.get("balance"))
+            for p in user["payment_methods"].values()
+        ),
+        tuple(
+            (
+                orders[oid]["status"],
+                len(orders[oid]["items"]),
+                tuple(
+                    methods.index(t["payment_method_id"])
+                    if t["payment_method_id"] in methods
+                    else -1
+                    for t in orders[oid]["payment_history"]
+                ),
+                address_shape(orders[oid]["address"], user["address"]),
+            )
+            for oid in user["orders"]
+        ),
+    )
+
+
+def _repeated_histories(prints):
+    """Share of customers with two or more orders whose history another customer repeats."""
+    prints = [p for p in prints if len(p[1]) >= 2]
+    return _shared_rate(prints) if prints else 0.0
+
+
 def retail_population(seed, generated, *, seed_value=0, rounds=50):
     """Population-level comparison of generated retail customers and orders with the seed."""
     rng = random.Random(seed_value)
@@ -348,6 +391,10 @@ def retail_population(seed, generated, *, seed_value=0, rounds=50):
         baskets(seed_orders),
         _subsampled(rng, orders, len(seed_orders), baskets, rounds),
     )
+    seed_prints = [history_fingerprint(u, seed["orders"]) for u in seed_users]
+    prints = [history_fingerprint(u, generated["orders"]) for u in users]
+    history_seed = _repeated_histories(seed_prints)
+    history_generated = _subsampled(rng, prints, len(seed_users), _repeated_histories, rounds)
     homes = Counter(address(u["address"]) for u in seed_users + users)
     shared = sum(homes[address(u["address"])] > 1 for u in users) / len(users)
     streets = Counter(u["address"]["address1"].split(" ", 1)[-1] for u in users)
@@ -374,6 +421,14 @@ def retail_population(seed, generated, *, seed_value=0, rounds=50):
             "seed": round(basket_seed, 4),
             "generated_subsample_mean": round(basket_generated, 4),
             "passed": abs(basket_generated - basket_seed) <= limits["basket_repeat_max_difference"],
+        },
+        "history_repeats": {
+            "description": "Share of customers with two or more orders whose whole history, "
+            "wallet and balances included, another customer in a seed-sized sample repeats",
+            "seed": round(history_seed, 4),
+            "generated_subsample_mean": round(history_generated, 4),
+            "passed": abs(history_generated - history_seed)
+            <= limits["history_repeat_max_difference"],
         },
         "shared_addresses": {
             "description": "Generated customers whose full address another customer has",
@@ -416,22 +471,194 @@ def retail_population(seed, generated, *, seed_value=0, rounds=50):
     }
 
 
-def retail_identities(seed, generated, vocabulary, *, z=3):
+# Exact rules. The classifiers above score samples of a few hundred records, so a value that
+# never occurs in the seed but marks a few percent of generated records, such as a card
+# number starting with zero or a second shipment, barely moves their AUC while it
+# identifies those records with certainty. These rules look at every generated record.
+# A value the seed never has must not occur at all, unless a reviewed recipe declares the
+# departure; a value the seed has must occur unless a population this size could easily
+# miss it, that is unless fewer than ``EXACT_MISSING_EXPECTED`` records are expected.
+EXACT_MISSING_EXPECTED = 7
+
+
+def _first_digit(value):
+    digits = re.sub(r"\D", "", str(value))
+    return digits[:1] or "none"
+
+
+def _key_orders(record, path):
+    return sorted({f"{'/'.join(p)}:{','.join(k)}" for p, k in key_orders(record, path)})
+
+
+def retail_user_rules(user, orders):
+    methods = list(user["payment_methods"].values())
+    cards = [p for p in methods if p["source"] == "credit_card"]
+    gifts = [p for p in methods if p["source"] == "gift_card"]
+    return {
+        "key_order": _key_orders(user, ("users", "*")),
+        "payment_method_count": [str(len(methods))],
+        "wallet_sources": ["+".join(sorted(p["source"] for p in methods))],
+        "card_brand": [str(p.get("brand")) for p in cards],
+        "last_four_length": [str(len(str(p.get("last_four", "")))) for p in cards],
+        "last_four_first_digit": [_first_digit(p.get("last_four", "")) for p in cards],
+        "gift_balance": [p["balance"] for p in gifts],
+        "gift_balance_whole_dollars": [str(float(p["balance"]).is_integer()) for p in gifts],
+        "order_count": [str(len(user["orders"]))],
+        "user_id_digits_first": [_first_digit(user["user_id"].rsplit("_", 1)[-1])],
+        "payment_id_digits_first": [_first_digit(p["id"].rsplit("_", 1)[-1]) for p in methods],
+    }
+
+
+def retail_order_rules(order, user):
+    items = [i["item_id"] for i in order["items"]]
+    return {
+        "key_order": _key_orders(order, ("orders", "*")),
+        "status": [order["status"]],
+        "item_count": [str(len(items))],
+        "repeated_item": [str(len(set(items)) < len(items))],
+        "fulfillment_count": [str(len(order["fulfillments"]))],
+        "tracking_ids_per_fulfillment": [str(len(f["tracking_id"])) for f in order["fulfillments"]],
+        "transactions": [",".join(t["transaction_type"] for t in order["payment_history"])],
+        "payment_methods_per_order": [
+            str(len({t["payment_method_id"] for t in order["payment_history"]}))
+        ],
+        "cancel_reason": [str(order.get("cancel_reason"))],
+        "order_id_digits_first": [_first_digit(order["order_id"])],
+        "tracking_id_first_digit": [
+            _first_digit(t) for f in order["fulfillments"] for t in f["tracking_id"]
+        ],
+    }
+
+
+# Numeric rules compare a value with the seed's range instead of its exact values.
+EXACT_RANGES = ("gift_balance",)
+
+
+def _rule_counts(rows):
+    counts = {}
+    for row in rows:
+        for feature, values in row.items():
+            counts.setdefault(feature, Counter()).update(values)
+    return counts
+
+
+def retail_departures(*, split_shipment_rate=0.0, repeated_items=False):
+    """Exact-rule departures a retail build declares, from its generation settings."""
+    departures = {}
+    if split_shipment_rate:
+        departures["orders.fulfillment_count"] = {
+            "2": f"The recipe's split-shipments departure ships {split_shipment_rate:.0%} of "
+            "processed or delivered orders with three or more items in two parts; no seed "
+            "order has more than one fulfillment"
+        }
+    if not repeated_items:
+        departures["orders.repeated_item"] = {
+            "True": "The seed-policy audit rejects a basket that lists one item twice, as 7 "
+            "of the 1,000 seed orders do, so generated baskets never repeat an item"
+        }
+    return departures
+
+
+def retail_exact_rules(seed, generated, *, departures=None):
+    """Values or shapes that never occur in the seed, record by record, and seed values the
+    generated records never have.
+
+    ``departures`` maps ``"users.feature"`` or ``"orders.feature"`` to values whose count
+    may differ from the seed's for a reviewed reason: values the seed lacks that a recipe
+    adds, or seed values a hard acceptance rule leaves out, each with its reason.
+    """
+    departures = departures or {}
+
+    def rows(data):
+        users, orders = data["users"], data["orders"]
+        return (
+            [retail_user_rules(u, orders) for u in users.values()],
+            [retail_order_rules(o, users.get(o["user_id"], {})) for o in orders.values()],
+        )
+
+    seed_users, seed_orders = rows(seed)
+    users, orders = rows(generated)
+    checks = {}
+    for table, seed_rows, generated_rows in (
+        ("users", seed_users, users),
+        ("orders", seed_orders, orders),
+    ):
+        seed_counts, counts = _rule_counts(seed_rows), _rule_counts(generated_rows)
+        for feature in sorted(seed_counts.keys() | counts.keys()):
+            name = f"{table}.{feature}"
+            seen, observed = seed_counts.get(feature, Counter()), counts.get(feature, Counter())
+            allowed = departures.get(name, {})
+            if feature in EXACT_RANGES:
+                low, high = (min(seen), max(seen)) if seen else (None, None)
+                outside = {
+                    str(v): c for v, c in observed.items() if low is None or not low <= v <= high
+                }
+                checks[name] = {
+                    "seed_range": [low, high],
+                    "outside_seed_range": sum(outside.values()),
+                    "passed": not outside,
+                }
+                continue
+            unseen = {v: c for v, c in observed.items() if v not in seen and v not in allowed}
+            total, seed_total = sum(observed.values()), sum(seen.values())
+            missing = {
+                v: round(c / seed_total * total, 1)
+                for v, c in seen.items()
+                if not observed[v]
+                and v not in allowed
+                and c / seed_total * total >= EXACT_MISSING_EXPECTED
+            }
+            checks[name] = {
+                "never_in_seed": unseen,
+                "missing_from_generated": missing,
+                "declared_departures": {
+                    v: {"count": observed[v], "reason": r} for v, r in allowed.items()
+                },
+                "passed": not unseen and not missing,
+            }
+    return {
+        "description": "Generated values the seed never has, and seed values generated "
+        "records never have though a population this size would",
+        "missing_expected_count": EXACT_MISSING_EXPECTED,
+        "checks": checks,
+        "failed": sorted(k for k, v in checks.items() if not v["passed"]),
+        "passed": all(c["passed"] for c in checks.values()),
+    }
+
+
+def retail_identities(seed, generated, vocabulary, *, geography=None, z=3):
     """Do generated customers look like a real retailer's customers, as a table?
 
-    Full names, emails and addresses must be unique, no email may use a placeholder domain,
-    and the mix of email providers, email formats and second address lines must stay within
-    sampling noise of the reviewed real-world vocabulary.
+    Emails and home addresses must be unique, no email may use a placeholder domain, and
+    full names may repeat only as often as independent draws from the vocabulary would
+    repeat them. The mix of email providers, email formats and second address lines must
+    stay within sampling noise of what the reviewed vocabulary expects for these customers'
+    states, names and cities. With a version 2 vocabulary, first names and surnames must
+    share a heritage group as often as the vocabulary expects, email birth years must fit
+    the first name, and regional internet providers must serve the customer's state. With
+    ``geography``, every ZIP code must be a residential one of its city, and house and unit
+    numbers must fit the city and the unit form.
     """
     users = list(generated["users"].values())
     orders = list(generated["orders"].values())
     seed_users = list(seed["users"].values())
+    model = RealisticIdentities(vocabulary)
 
     def full_name(u):
         return (letters(u["name"]["first_name"]), letters(u["name"]["last_name"]))
 
     def address(a):
         return (a["address1"], a["address2"], a["city"], a["state"], a["zip"])
+
+    def binomial(observed, expected_share, total):
+        bound = z * math.sqrt(max(expected_share * (1 - expected_share), 1e-12) / total)
+        share = observed / total
+        return {
+            "observed": round(share, 5),
+            "expected": round(expected_share, 5),
+            "bound": round(bound, 5),
+            "passed": abs(share - expected_share) <= bound,
+        }
 
     names = Counter(full_name(u) for u in users)
     seed_names = {full_name(u) for u in seed_users}
@@ -458,22 +685,60 @@ def retail_identities(seed, generated, vocabulary, *, z=3):
         bound = sampling_tvd_bound(list(expected.values()), total, z)
         return {"tvd": round(tvd, 5), "bound": round(bound, 5), "passed": tvd <= bound}
 
-    families = Counter()
-    for pattern, share in vocabulary["email_patterns"].items():
-        families[pattern_family(pattern)] += share
+    # Full names repeat as independent draws would: the number of pairs of customers who
+    # share one has mean C(N, 2) * S2 and a variance from S2 and S3.
+    n = len(users)
+    s2, s3 = model.collision_moments()
+    pairs = n * (n - 1) / 2
+    expected_pairs = pairs * s2
+    variance = pairs * (s2 - s2**2) + n * (n - 1) * (n - 2) * (s3 - s2**2)
+    observed_pairs = sum(c * (c - 1) // 2 for c in names.values())
+    pair_bound = z * math.sqrt(max(variance, expected_pairs, 1))
+
+    # Expected provider and format mixes for these customers' states and names.
+    expected_domains, expected_families = Counter(), Counter()
+    for u in users:
+        for domain, share in model.domain_shares(u["address"]["state"]).shares.items():
+            expected_domains[domain] += share / n
+        for pattern, share in model.pattern_shares(u["name"]).shares.items():
+            expected_families[pattern_family(pattern)] += share / n
+    # Formats in vocabulary order, so the most specific listed format wins below.
+    expected_families = {
+        f: expected_families[f]
+        for f in dict.fromkeys(pattern_family(p) for p in model.patterns)
+        if f in expected_families
+    }
+    handles = set(model.handles.values) if model.handles else set()
     observed_families = Counter()
     for u in users:
-        found = [f for f in families if matches(f, u["email"], u["name"])]
+        nicknames = model.nicknames.get(u["name"]["first_name"], ())
+        found = [
+            f
+            for f in expected_families
+            if matches(f, u["email"], u["name"], nicknames=nicknames, handles=handles)
+        ]
         # An email that fits several formats (an initial that is also the whole name)
         # counts for the most specific one listed first in the vocabulary.
         observed_families[found[0] if found else "other"] += 1
-    expected_units = Counter()
-    for form, share in vocabulary["address2_forms"].items():
-        expected_units["none" if form == "none" else "unit"] += share
+
+    def unit_share(u):
+        profile = (geography or {}).get("states", {}).get(u["address"]["state"], {})
+        share = profile.get(u["address"]["city"], {}).get("unit_share")
+        if share is None:
+            return 1 - vocabulary["address2_forms"].get("none", 0)
+        return share
+
+    expected_unit = sum(unit_share(u) for u in users) / n
     checks = {
-        "unique_full_names": {
-            "repeated": sum(c - 1 for c in names.values()),
+        "full_name_repeats": {
+            "description": "Pairs of generated customers who share a full name, against "
+            "independent draws from the vocabulary",
+            "pairs": observed_pairs,
+            "expected_pairs": round(expected_pairs, 1),
+            "bound": round(pair_bound, 1),
             "same_as_seed": sum(n in seed_names for n in names),
+            "passed": abs(observed_pairs - expected_pairs) <= pair_bound
+            and not any(n in seed_names for n in names),
         },
         "unique_emails": {
             "repeated": sum(c - 1 for c in emails.values()),
@@ -489,27 +754,178 @@ def retail_identities(seed, generated, vocabulary, *, z=3):
             "passed": shared_shipping <= 0.001,
         },
         "email_providers": mix(
-            Counter(e.rpartition("@")[2] for e in emails), vocabulary["email_domains"]
+            Counter(e.rpartition("@")[2] for e in emails),
+            {k: v for k, v in expected_domains.items() if v > 0},
         ),
-        "email_formats": mix(observed_families, {k: v for k, v in families.items()}),
-        "second_address_line": mix(
-            Counter("unit" if u["address"]["address2"] else "none" for u in users),
-            expected_units,
+        "email_formats": mix(observed_families, dict(expected_families)),
+        "second_address_line": binomial(
+            sum(bool(u["address"]["address2"]) for u in users), expected_unit, n
         ),
     }
-    for name in ("unique_full_names", "unique_emails"):
-        checks[name]["passed"] = not any(checks[name].values())
+    checks["unique_emails"]["passed"] = not any(checks["unique_emails"].values())
     checks["placeholder_emails"]["passed"] = not checks["placeholder_emails"]["count"]
     checks["unique_home_addresses"]["passed"] = not checks["unique_home_addresses"]["shared"]
+    regions = vocabulary.get("email_domain_regions", {})
+    checks["regional_email_providers"] = {
+        "description": "Customers whose regional internet provider does not serve their state",
+        "outside_footprint": sum(
+            u["address"]["state"] not in regions[e.rpartition("@")[2]]["states"]
+            for u in users
+            if (e := u["email"].casefold()).rpartition("@")[2] in regions
+        ),
+    }
+    checks["regional_email_providers"]["passed"] = not checks["regional_email_providers"][
+        "outside_footprint"
+    ]
+    if model.profiled:
+        checks.update(_name_coherence(model, users, z))
+    if geography is not None:
+        checks.update(_address_forms(geography, vocabulary, users, orders))
     scale = {
         "customers": len(users),
         "distinct_first_names": len({u["name"]["first_name"] for u in users}),
         "distinct_last_names": len({u["name"]["last_name"] for u in users}),
         "email_providers": len({e.rpartition("@")[2] for e in emails}),
         "most_common_last_name": Counter(u["name"]["last_name"] for u in users).most_common(1)[0],
+        "most_common_full_name": Counter(
+            f"{u['name']['first_name']} {u['name']['last_name']}" for u in users
+        ).most_common(1)[0],
     }
     return {
         "checks": checks,
         "scale": scale,
         "passed": all(c["passed"] for c in checks.values()),
+    }
+
+
+# An email birth year is implausible for a first name when fewer than this share of the
+# people with that name were born in that decade.
+IMPLAUSIBLE_DECADE_SHARE = 0.02
+IMPLAUSIBLE_BIRTH_YEAR_LIMIT = 0.05
+
+
+def email_birth_year(local):
+    """The birth year a reader would see in an email's local part: a final 19xx or 200x,
+    or final two digits after a letter read as 1940 to 2006, else None."""
+    four = re.search(r"(?<!\d)(19[4-9]\d|200[0-6])$", local)
+    if four:
+        return int(four.group(1))
+    two = re.search(r"[a-z._](\d\d)$", local.lower())
+    if not two:
+        return None
+    value = int(two.group(1))
+    if value >= 40:
+        return 1900 + value
+    return 2000 + value if value <= 6 else None
+
+
+def _name_coherence(model, users, z):
+    """Heritage and birth-decade coherence of names and email birth years."""
+    first_major, last_major = model.majority_groups()
+    expected, independent = model.heritage_agreement()
+    both = [
+        (first_major.get(u["name"]["first_name"]), last_major.get(u["name"]["last_name"]))
+        for u in users
+    ]
+    both = [(a, b) for a, b in both if a and b]
+    agree = sum(a == b for a, b in both)
+    share = agree / len(both) if both else 0.0
+    bound = z * math.sqrt(expected * (1 - expected) / max(len(both), 1))
+    profiles = model.vocabulary["first_name_profiles"]
+    decades = {d: decade_years(d) for d in model.decade_table.values}
+    implausible = with_year = 0
+    for u in users:
+        local = u["email"].partition("@")[0]
+        year = email_birth_year(local)
+        profile = profiles.get(u["name"]["first_name"])
+        if year is None or profile is None:
+            continue
+        decade = next(d for d, (low, high) in decades.items() if low <= year <= high)
+        with_year += 1
+        implausible += profile["decades"][decade] < IMPLAUSIBLE_DECADE_SHARE
+    rate = implausible / with_year if with_year else 0.0
+    return {
+        "heritage_coherence": {
+            "description": "Customers whose first name and surname belong mostly to the same "
+            "heritage group, among those where both do",
+            "observed": round(share, 4),
+            "expected": round(expected, 4),
+            "independent_names": round(independent, 4),
+            "bound": round(bound, 4),
+            "customers": len(both),
+            "passed": abs(share - expected) <= bound,
+        },
+        "birth_year_coherence": {
+            "description": "Emails ending in what reads as a birth year, in a decade when "
+            "fewer than "
+            f"{IMPLAUSIBLE_DECADE_SHARE:.0%} of the people with that first name were born",
+            "emails_with_year": with_year,
+            "implausible": implausible,
+            "rate": round(rate, 4),
+            "limit": IMPLAUSIBLE_BIRTH_YEAR_LIMIT,
+            "passed": rate <= IMPLAUSIBLE_BIRTH_YEAR_LIMIT,
+        },
+    }
+
+
+def _address_forms(geography, vocabulary, users, orders):
+    """Every ZIP code residential and in its city; house and unit numbers in range."""
+    cities = geography["states"]
+    addresses = [u["address"] for u in users] + [o["address"] for o in orders]
+    zips = {
+        (state, city): set(entry.get("zip_codes", ()))
+        for state, entries in cities.items()
+        for city, entry in entries.items()
+    }
+    bad_zip = sum(a["zip"] not in zips.get((a["state"], a["city"]), ()) for a in addresses)
+    national = vocabulary["house_number_digits"]
+    bad_house = 0
+    for a in addresses:
+        entry = cities.get(a["state"], {}).get(a["city"], {})
+        number = a["address1"].split(" ", 1)[0]
+        digits = entry.get("house_number_digits") or national
+        bad_house += (
+            not number.isdigit()
+            or not digits.get(str(len(number)))
+            or int(number) > entry.get("house_number_max", 10**6)
+        )
+    units = vocabulary.get("unit_numbers", {})
+    bad_unit = 0
+    for a in addresses:
+        if not a["address2"]:
+            continue
+        found = [
+            form
+            for form in units
+            if re.fullmatch(
+                re.escape(form)
+                .replace(re.escape("{n}"), r"(\d+)")
+                .replace(re.escape("{L}"), "[A-Z]"),
+                a["address2"],
+            )
+        ]
+        if not found:
+            bad_unit += 1
+            continue
+        numbers = re.findall(r"\d+", a["address2"])
+        bad_unit += any(int(x) > units[found[0]]["maximum"] or int(x) < 1 for x in numbers)
+    return {
+        "residential_zip_codes": {
+            "description": "Home and shipping ZIP codes that are not a residential ZIP code "
+            "of the address's city in the reviewed vocabulary",
+            "count": bad_zip,
+            "passed": not bad_zip,
+        },
+        "house_numbers": {
+            "description": "House numbers whose length the city never has or above the "
+            "city's largest",
+            "count": bad_house,
+            "passed": not bad_house,
+        },
+        "unit_numbers": {
+            "description": "Second address lines in no reviewed form or with a number "
+            "outside the form's range",
+            "count": bad_unit,
+            "passed": not bad_unit,
+        },
     }

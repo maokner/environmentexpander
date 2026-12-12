@@ -28,6 +28,8 @@ CONTEXT_KINDS = {
     "lookup",
     "derived",
     "conditional",
+    # The planned number of children of an owned relationship, read by a parent or a child.
+    "child_count",
 }
 # Kinds computed after sampling from other values in the same row, in dependency order.
 DEPENDENT_KINDS = {"derived", "conditional"}
@@ -135,6 +137,7 @@ class Generator(Model):
         "lookup",
         "conditional",
         "person",
+        "child_count",
     ] = "sample"
     min: float = 0
     max: float = 100
@@ -142,7 +145,8 @@ class Generator(Model):
     weights: list[float] = Field(default_factory=list)
     sampling: Literal["frequency", "coverage"] = "frequency"
     prefix: str = ""
-    # Sequence keys with a prefix continue the seed's numbering, zero-padded to this width.
+    # Text sequence keys continue the seed's numbering after the prefix, which may be empty,
+    # zero-padded to this width, such as C1004 after C1003 or 01582 after 01581.
     width: int = Field(default=0, ge=0, le=30)
     target_table: str | None = None
     target_field: str | None = None
@@ -150,7 +154,12 @@ class Generator(Model):
     value_format: Literal["none", "email", "date", "datetime", "json"] = "none"
     reference_scope: Literal["all", "generated"] = "all"
     precision: int = Field(default=2, ge=0, le=12)
-    operation: Literal["sum", "product", "difference", "format"] = "sum"
+    # choose: the input named by the first input, an index, among the others.
+    # advance: the first input's trailing number plus the second, keeping its width.
+    # luhn: the digits of the input followed by their Luhn check digit, as in an IMEI.
+    operation: Literal["sum", "product", "difference", "format", "choose", "advance", "luhn"] = (
+        "sum"
+    )
     inputs: list[str] = Field(default_factory=list)
     # Derived text: placeholders name the inputs, with an optional lower, upper, slug or
     # last_segment filter; last_segment keeps the text after the last "_" or "-".
@@ -173,6 +182,11 @@ class Generator(Model):
     # Sampled text keeps its layout but the last this many digits are new, such as the
     # line number of a phone copied with a seed address abroad.
     vary_digits: int = Field(default=0, ge=0, le=12)
+    # One value per distinct combination of these fields within a bundle, such as one plan
+    # shared by all the lines of an account.
+    shared: list[str] = Field(default_factory=list, max_length=5)
+    # The owned relationship whose planned child count a child_count context reads.
+    relationship: str | None = None
     # Person fields share one realistic identity per row: a unique full name, a unique
     # email at a real provider and a real US address, from the reviewed vocabularies.
     role: Literal[
@@ -240,6 +254,14 @@ class Generator(Model):
             not self.inputs or (self.operation == "difference" and len(self.inputs) != 2)
         ):
             raise ValueError("Derived generators require inputs; difference requires exactly two")
+        if self.kind == "derived" and (
+            (self.operation == "choose" and len(self.inputs) < 2)
+            or (self.operation == "advance" and len(self.inputs) != 2)
+            or (self.operation == "luhn" and len(self.inputs) != 1)
+        ):
+            raise ValueError(
+                "choose needs an index and options, advance a text and a step, luhn one input"
+            )
         if self.kind == "derived" and self.operation == "format":
             used = {name for name, _ in TEMPLATE_FIELD.findall(self.template)}
             if not self.template or used != set(self.inputs):
@@ -258,8 +280,8 @@ class Generator(Model):
             raise ValueError("Person generators, and only they, take a role")
         if (self.jitter_days or self.noise or self.vary_digits) and self.kind != "sample":
             raise ValueError("Only sample generators jitter dates, add noise or vary digits")
-        if self.width and not (self.kind == "sequence" and self.prefix):
-            raise ValueError("Only prefixed sequences take a width")
+        if self.width and self.kind != "sequence":
+            raise ValueError("Only sequences take a width")
         if self.kind == "lookup" and not (self.via and self.target_field):
             raise ValueError("Lookup generators need foreign-key hops and a target field")
         if self.via and self.kind != "lookup":
@@ -268,6 +290,20 @@ class Generator(Model):
             raise ValueError("Integer bounds must be integers")
         if self.kind == "integer" and int(self.max) != self.max:
             raise ValueError("Integer bounds must be integers")
+        if (self.kind == "child_count") != bool(self.relationship):
+            raise ValueError("Child count contexts, and only they, name a relationship")
+        if self.shared and self.kind in {
+            "sequence",
+            "bound",
+            "derived",
+            "conditional",
+            "lookup",
+            "child_count",
+            "person",
+            "text",
+            "model",
+        }:
+            raise ValueError("Only sampled, chosen and drawn values can be shared")
         return self
 
 
@@ -286,11 +322,18 @@ class GenerationGroup(Model):
     # Move every ISO date and datetime in a sampled row by one shared offset of up to this
     # many days, so the row keeps its internal order without copying the seed's dates.
     jitter_days: int = Field(default=0, ge=0, le=3650)
+    # Rows with equal values of these fields, such as the bills of one customer, share one
+    # offset, drawn once without the seed-range limit, like a billing cycle day.
+    jitter_by: list[str] = Field(default_factory=list, max_length=5)
+    # Move dates only earlier, only later, or either way.
+    jitter_direction: Literal["both", "earlier", "later"] = "both"
 
     @model_validator(mode="after")
     def complete(self):
         if self.jitter_days and self.mode != "sample":
             raise ValueError("Only sample groups jitter dates")
+        if (self.jitter_by or self.jitter_direction != "both") and not self.jitter_days:
+            raise ValueError("Shared or one-way jitter needs jitter_days")
         if self.match_siblings and (self.mode != "sample" or not self.match):
             raise ValueError("Sibling matching extends a matched sample group")
         if len(set(self.fields)) != len(self.fields):
@@ -314,6 +357,20 @@ class DiversityTarget(Model):
         return self
 
 
+class DateOrder(Model):
+    """A reviewed date order: ``field`` is never before ``after``; empty dates are skipped.
+
+    Each side may follow declared foreign keys, such as a line's device activation date
+    against its customer's account creation.
+    """
+
+    field: str
+    after: str
+    field_via: list[str] = Field(default_factory=list, max_length=5)
+    via: list[str] = Field(default_factory=list, max_length=5)
+    evidence: str = Field(min_length=1)
+
+
 class Entity(Model):
     table: str
     # None only for children whose count is one per referenced bundle row (count.each).
@@ -323,6 +380,8 @@ class Entity(Model):
     context: dict[str, Generator] = Field(default_factory=dict)
     generation_groups: list[GenerationGroup] = Field(default_factory=list)
     diversity: list[DiversityTarget] = Field(default_factory=list)
+    # Reviewed date orders kept at generation and checked by the realism audit.
+    date_orders: list[DateOrder] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def grouped_fields(self):
@@ -365,6 +424,13 @@ class Entity(Model):
                 raise ValueError("Scenario axes apply only to model generation groups")
             if group.match and (group.mode != "sample" or set(group.match) & set(group.fields)):
                 raise ValueError("Group matches apply to sample groups and other bound fields")
+            if set(group.jitter_by) & set(group.fields) or not set(group.jitter_by) <= set(
+                self.generators
+            ):
+                raise ValueError("Jitter keys must be other writable fields of the row")
+        for name, gen in values.items():
+            if not set(gen.shared) <= set(self.generators) or name in gen.shared:
+                raise ValueError(f"{name}: shared keys must be other writable fields")
         if any(
             field not in self.generators for target in self.diversity for field in target.fields
         ):
@@ -417,25 +483,55 @@ class EligibleReference(ReviewedRelationship):
         return self
 
 
+class CountCase(Model):
+    """Count weights for parents whose already planned sibling counts match ``when``.
+
+    ``when`` maps another owned relationship of the same parent to its planned child count,
+    for example no bills for a customer without lines.
+    """
+
+    when: dict[str, int] = Field(min_length=1)
+    weights: dict[int, float] = Field(min_length=1)
+
+
 class ChildCount(Model):
     minimum: int = Field(ge=0, le=MAX_ADDED_ROWS)
     maximum: int = Field(ge=0, le=MAX_ADDED_ROWS)
     weights: dict[int, float] = Field(default_factory=dict)
     evidence: str = Field(min_length=1)
+    # The first matching case replaces the weights; a parent then keeps a count within the
+    # lowest and highest counts its weights name.
+    cases: list[CountCase] = Field(default_factory=list, max_length=20)
     # One child per row the named bundle-scope eligible reference can draw, each used once.
     each: str | None = None
+    # With each: one candidate child per drawn row and variant, the variant written to
+    # variant_field, such as a plan charge, a fee and an overage per line.
+    variants: list[Scalar] = Field(default_factory=list, max_length=20)
+    variant_field: str | None = None
+    # With each: a child field or context computed for each candidate; candidates whose value
+    # is false or empty are dropped, so the count follows generated values.
+    keep: str | None = None
 
     @model_validator(mode="after")
     def bounds(self):
         if self.minimum > self.maximum:
             raise ValueError("Child count minimum exceeds maximum")
-        if self.each and self.weights:
+        if self.each and (self.weights or self.cases):
             raise ValueError("A per-reference child count cannot also be weighted")
         if any(
             not self.minimum <= count <= self.maximum or weight <= 0
-            for count, weight in self.weights.items()
+            for weights in [self.weights] + [case.weights for case in self.cases]
+            for count, weight in weights.items()
         ):
             raise ValueError("Child count weights must be positive and within the bounds")
+        if self.cases and not self.weights:
+            raise ValueError("Count cases refine default weights")
+        if bool(self.variants) != bool(self.variant_field):
+            raise ValueError("Variants need a variant field, and a variant field needs variants")
+        if len(set(map(repr, self.variants))) != len(self.variants):
+            raise ValueError("Variants must be distinct")
+        if (self.variants or self.keep) and not self.each:
+            raise ValueError("Variants and keep apply to per-reference counts")
         return self
 
 

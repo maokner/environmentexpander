@@ -1,6 +1,6 @@
 """Native tau2 telecom -> SQLite -> generic expansion -> native tools, with acceptance receipts.
 
-Stages, all written under runs/telecom-native-20261119:
+Stages, all written under runs/$TELECOM_RELEASE (default telecom-native-20261119):
 
 1. Convert the pinned native seed to SQLite and back, requiring exact equality.
 2. Import the SQLite seed and expand it with the reviewed recipe recipes/telecom-native.json
@@ -38,7 +38,8 @@ from expander.telecom_native import (
     table_rows,
 )
 
-OUT = ROOT / "runs/telecom-native-20261119"
+RELEASE = os.environ.get("TELECOM_RELEASE", "telecom-native-20261119")
+OUT = ROOT / "runs" / RELEASE
 SEED_TOML = ROOT / "runs/tau2-upstream/data/tau2/domains/telecom/db.toml"
 POLICY = ROOT / "runs/tau2-upstream/data/tau2/domains/telecom/main_policy.md"
 RECIPE = ROOT / "recipes/telecom-native.json"
@@ -83,7 +84,7 @@ INVARIANTS = {
           OR i.description != p.name || ' - Line ' || l.phone_number OR i.date != b.issue_date)""",
     "generated_bill_charges_each_line_once": """
         SELECT b.bill_id FROM bill b JOIN line l ON l.customer_id = b.customer_id
-        WHERE b.bill_id LIKE 'B-G%'
+        WHERE b.position >= 6
         GROUP BY b.bill_id, l.line_id
         HAVING (SELECT count(*) FROM bill_line_item i
                 WHERE i.bill_id = b.bill_id AND i.line_id = l.line_id) != 1""",
@@ -113,7 +114,7 @@ INVARIANTS = {
         UNION ALL SELECT device_id FROM device WHERE substr(device_id, 1, 1) != 'D'
         UNION ALL SELECT bill_id FROM bill WHERE substr(bill_id, 1, 1) != 'B'""",
     "generated_line_has_own_device": """
-        SELECT line_id FROM line WHERE line_id LIKE 'L-G%' AND (device_id IS NULL
+        SELECT line_id FROM line WHERE position >= 9 AND (device_id IS NULL
           OR device_id IN (SELECT device_id FROM line GROUP BY device_id HAVING count(*) > 1))""",
     "suspension_date_iff_suspended": """
         SELECT line_id FROM line
@@ -200,10 +201,10 @@ def failing_checks(result):
 
 
 def corruption_suite(environment, recipe, clean, seed_sqlite, directory):
-    one = "SELECT bill_id FROM bill WHERE bill_id LIKE 'B-G%' AND total_due > 0 ORDER BY position LIMIT 1"
-    other_line = """SELECT l.line_id FROM line l WHERE l.line_id LIKE 'L-G%' AND l.customer_id !=
+    one = "SELECT bill_id FROM bill WHERE position >= 6 AND total_due > 0 ORDER BY position LIMIT 1"
+    other_line = """SELECT l.line_id FROM line l WHERE l.position >= 9 AND l.customer_id !=
         (SELECT customer_id FROM bill WHERE bill_id = ({one})) ORDER BY l.position LIMIT 1"""
-    first_line = "SELECT line_id FROM line WHERE line_id LIKE 'L-G%' ORDER BY position LIMIT 1"
+    first_line = "SELECT line_id FROM line WHERE position >= 9 ORDER BY position LIMIT 1"
     cases = {
         "plan_charge_wrong_price": (
             [
@@ -239,7 +240,7 @@ def corruption_suite(environment, recipe, clean, seed_sqlite, directory):
         "line_list_position_gap": (
             [
                 """UPDATE line SET customer_position = 9 WHERE line_id = (SELECT line_id FROM line
-                   WHERE line_id LIKE 'L-G%' AND customer_position = 0 ORDER BY position LIMIT 1)"""
+                   WHERE position >= 9 AND customer_position = 0 ORDER BY position LIMIT 1)"""
             ],
             {"customer-lines"},
             {"contiguous_list_positions"},
@@ -258,7 +259,7 @@ def corruption_suite(environment, recipe, clean, seed_sqlite, directory):
         "all_generated_lines_active": (
             [
                 """UPDATE line SET status = 'Active', suspension_start_date = NULL
-                   WHERE line_id LIKE 'L-G%'"""
+                   WHERE position >= 9"""
             ],
             {"coverage:line-status-by-plan"},
             set(),
@@ -267,7 +268,7 @@ def corruption_suite(environment, recipe, clean, seed_sqlite, directory):
         "second_draft_bill_for_a_customer": (
             [
                 """UPDATE bill SET status = 'Draft' WHERE bill_id = (SELECT bill_id FROM bill
-                   WHERE bill_id LIKE 'B-G%' AND status = 'Issued' ORDER BY position LIMIT 1)"""
+                   WHERE position >= 6 AND status = 'Issued' ORDER BY position LIMIT 1)"""
             ],
             # Caught only because the seed never has a Draft at that list position.
             {"coverage:bill-status-by-position"},
@@ -277,7 +278,7 @@ def corruption_suite(environment, recipe, clean, seed_sqlite, directory):
             [
                 f"""UPDATE customer SET phone_number = (SELECT phone_number FROM line
                    WHERE line_id = ({first_line})) WHERE customer_id = (SELECT customer_id FROM customer
-                   WHERE customer_id LIKE 'C-G%' AND customer_id != (SELECT customer_id FROM line
+                   WHERE position >= 4 AND customer_id != (SELECT customer_id FROM line
                    WHERE line_id = ({first_line})) ORDER BY position LIMIT 1)"""
             ],
             set(),
@@ -338,7 +339,7 @@ def coverage_table(report):
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     receipt = {
-        "release": "telecom-native-20261119",
+        "release": RELEASE,
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "prior_projection": {
             "path": PRIOR_PROJECTION,

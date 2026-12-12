@@ -345,6 +345,14 @@ def build(source, recipe, output_root, allow_model=True, cache_dir=None, progres
                         },
                     }
                 )
+            # Kept children follow generated values; the plan only bounded their count.
+            for rule in recipe.owned_children:
+                if rule.count.keep:
+                    count = db.execute(f"SELECT count(*) FROM {q(rule.child)}").fetchone()[0]
+                    resolved[rule.child] = count
+                    for stat in stats:
+                        if stat["table"] == rule.child:
+                            stat["after"] = count
             for check in table_checks(db, seed_db, recipe, resolved):
                 name = check["table"]
                 if check["missing_seed_rows"]:

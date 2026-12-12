@@ -247,9 +247,47 @@ def lookup_fields(candidate, entity, paths, find):
             candidate[name] = row[gen.target_field]
 
 
+TRAILING_NUMBER = re.compile(r"(\d+)(\D*)\Z")
+
+
+def luhn_digit(digits):
+    """The Luhn check digit for a string of digits, as appended to an IMEI or card number."""
+    total = 0
+    for offset, char in enumerate(reversed(digits)):
+        value = int(char) * (2 if offset % 2 == 0 else 1)
+        total += value - 9 if value > 9 else value
+    return str((10 - total % 10) % 10)
+
+
+def whole(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def derived_value(gen, raw, column, label):
     if gen.operation == "format":
         return render(gen.template, raw, label)
+    if gen.operation == "choose":
+        index = raw[gen.inputs[0]]
+        if not whole(index) or not 0 <= index < len(gen.inputs) - 1:
+            raise ValueError(f"choose index {index!r} names no option: {label}")
+        return raw[gen.inputs[1 + index]]
+    if gen.operation == "advance":
+        text, step = (raw[name] for name in gen.inputs)
+        if isinstance(step, float) and step.is_integer():
+            step = int(step)
+        match = TRAILING_NUMBER.search(text) if isinstance(text, str) else None
+        if match is None or not whole(step):
+            raise ValueError(f"advance needs text ending in a number and a whole step: {label}")
+        digits = match.group(1)
+        number = int(digits) + step
+        if number < 0 or len(str(number)) > len(digits):
+            raise ValueError(f"advance leaves the {len(digits)}-digit range: {label}")
+        return text[: match.start(1)] + f"{number:0{len(digits)}d}" + match.group(2)
+    if gen.operation == "luhn":
+        digits = raw[gen.inputs[0]]
+        if not isinstance(digits, str) or not digits.isascii() or not digits.isdigit():
+            raise ValueError(f"luhn needs a string of digits: {label}")
+        return digits + luhn_digit(digits)
     values = [raw[field] for field in gen.inputs]
     if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in values):
         raise ValueError(f"Derived inputs must be numeric: {label}")
@@ -323,23 +361,80 @@ def derive_fields(candidate, entity, writable, rng=None, only=None):
                 )
 
 
-def rederivable(entity):
-    """Lookup and derived fields recomputable from stored columns alone."""
+def deterministic(gen):
+    """A choice of one value, or a conditional whose every weight list names one value."""
+    if gen.kind == "choice":
+        return len(gen.values) == 1 and not gen.shared
+    if gen.kind == "conditional":
+        return all(
+            sum(weight > 0 for weight in weights) == 1
+            for weights in [gen.weights] + [case.weights for case in gen.cases]
+        )
+    return False
+
+
+def computed(entity):
+    """Names whose values follow from other values: lookups, derived and deterministic."""
     values = entity.generators | entity.context
+    return {
+        name
+        for name, gen in values.items()
+        if gen.kind in {"lookup", "derived"}
+        or (gen.kind == "conditional" and deterministic(gen))
+        or (name in entity.context and deterministic(gen))
+    }
+
+
+def rederivable(entity):
+    """Computed fields recomputable from stored columns alone.
+
+    A choose is checked on the rows whose chosen option is recomputable.
+    """
+    values = entity.generators | entity.context
+    names = computed(entity)
     known = {}
+
+    def available(name):
+        # A stored column is known even when it cannot itself be recomputed.
+        return name in entity.generators or check(name)
 
     def check(name):
         if name not in known:
+            known[name] = False
             gen = values[name]
-            if gen.kind == "lookup":
+            if name not in names:
+                known[name] = False
+            elif gen.kind == "lookup":
                 known[name] = True
-            elif gen.kind == "derived":
-                known[name] = all(check(field) for field in gen.inputs)
+            elif gen.kind == "derived" and gen.operation == "choose":
+                known[name] = available(gen.inputs[0]) and any(map(available, gen.inputs[1:]))
             else:
-                known[name] = name in entity.generators
+                known[name] = all(available(field) for field in gen.inputs)
         return known[name]
 
-    return {name: check(name) for name, gen in values.items() if gen.kind in {"lookup", "derived"}}
+    return {name: check(name) for name in values if name in names}
+
+
+UNKNOWN = object()
+
+
+def recompute(gen, raw, column, label):
+    """A computed value from recomputed inputs, or UNKNOWN when a needed input is unknown."""
+    if gen.kind == "derived" and gen.operation == "choose":
+        index = raw[gen.inputs[0]]
+        if index is UNKNOWN:
+            return UNKNOWN
+        if whole(index) and 0 <= index < len(gen.inputs) - 1:
+            return raw[gen.inputs[1 + index]]
+    if any(value is UNKNOWN for value in raw.values()):
+        return UNKNOWN
+    if gen.kind == "choice":
+        return gen.values[0]
+    if gen.kind == "conditional":
+        index = matching_case(gen, raw)
+        weights = gen.weights if index is None else gen.cases[index].weights
+        return next(v for v, w in zip(gen.values, weights, strict=True) if w > 0)
+    return derived_value(gen, raw, column, label)
 
 
 def derivation_report(db, seed_db, recipe):
@@ -372,25 +467,34 @@ def derivation_report(db, seed_db, recipe):
                 seed_rows[tuple(values_row)] -= 1
                 continue
             row = dict(zip(names, values_row, strict=True))
-            recomputed = {k: v for k, v in row.items() if k not in status}
+            recomputed = {k: v for k, v in row.items() if not status.get(k)}
+            pending = {
+                n: values[n] for n, ok in status.items() if ok and values[n].kind != "lookup"
+            }
+            recomputed |= {
+                name: UNKNOWN for name in values if name not in recomputed and name not in pending
+            }
             try:
                 lookup_fields(recomputed, entity, paths, find)
-                pending = {
-                    n: values[n] for n, ok in status.items() if ok and values[n].kind == "derived"
-                }
                 while pending:
                     ready = [
                         n for n, g in pending.items() if all(f in recomputed for f in g.inputs)
                     ]
+                    if not ready:
+                        raise ValueError(f"Cyclic derived field dependencies in {entity.table}")
                     for name in ready:
                         gen = pending.pop(name)
-                        recomputed[name] = derived_value(
+                        recomputed[name] = recompute(
                             gen,
                             {f: recomputed[f] for f in gen.inputs},
                             columns.get(name),
                             f"{entity.table}.{name}",
                         )
-                bad = [name for name in stored if recomputed.get(name) != row[name]]
+                bad = [
+                    name
+                    for name in stored
+                    if recomputed.get(name) is not UNKNOWN and recomputed.get(name) != row[name]
+                ]
             except ValueError as exc:
                 bad = [str(exc)]
             checked += 1

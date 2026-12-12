@@ -66,13 +66,13 @@ def test_nested_bundle_build_is_native_consistent(environment, tmp_path):
     db = sqlite3.connect(clean)
     pairs = db.execute(
         """SELECT count(*) FROM bill b JOIN line l ON l.customer_id = b.customer_id
-           WHERE b.bill_id LIKE 'B-G%'"""
+           WHERE b.position >= 6"""
     ).fetchone()[0]
     assert report["resolved_target_counts"]["bill_line_item"] == 12 + pairs
     # One plan charge per customer line on every new bill, priced from the line's plan.
     assert not db.execute(
         """SELECT b.bill_id FROM bill b JOIN line l ON l.customer_id = b.customer_id
-           WHERE b.bill_id LIKE 'B-G%' GROUP BY b.bill_id, l.line_id
+           WHERE b.position >= 6 GROUP BY b.bill_id, l.line_id
            HAVING (SELECT count(*) FROM bill_line_item i JOIN plan p ON p.plan_id = l.plan_id
                    WHERE i.bill_id = b.bill_id AND i.line_id = l.line_id
                    AND i.amount = p.price_per_month
@@ -82,7 +82,7 @@ def test_nested_bundle_build_is_native_consistent(environment, tmp_path):
         """SELECT b.bill_id FROM bill b JOIN bill_line_item i ON i.bill_id = b.bill_id
            GROUP BY b.bill_id HAVING abs(b.total_due - sum(i.amount)) > 1e-9"""
     ).fetchall()
-    devices = [r[0] for r in db.execute("SELECT device_id FROM line WHERE line_id LIKE 'L-G%'")]
+    devices = [r[0] for r in db.execute("SELECT device_id FROM line WHERE position >= 9")]
     assert len(devices) == len(set(devices)) == 75
     db.close()
     state = sqlite_to_native(clean)
@@ -99,10 +99,10 @@ def test_audit_detects_cross_bundle_reference_and_stale_lookup(environment, tmp_
     clean = tmp_path / "out" / result["id"] / "clean.sqlite"
     db = sqlite3.connect(clean)
     bill, customer = db.execute(
-        "SELECT bill_id, customer_id FROM bill WHERE bill_id LIKE 'B-G%' LIMIT 1"
+        "SELECT bill_id, customer_id FROM bill WHERE position >= 6 LIMIT 1"
     ).fetchone()
     other = db.execute(
-        "SELECT line_id FROM line WHERE line_id LIKE 'L-G%' AND customer_id != ? LIMIT 1",
+        "SELECT line_id FROM line WHERE position >= 9 AND customer_id != ? LIMIT 1",
         (customer,),
     ).fetchone()[0]
     with db:

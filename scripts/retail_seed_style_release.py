@@ -28,7 +28,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from expander.blind_judge import identity_judge, judge
-from expander.fidelity import retail_fidelity, retail_identities, retail_population
+from expander.fidelity import (
+    retail_departures,
+    retail_exact_rules,
+    retail_fidelity,
+    retail_identities,
+    retail_population,
+)
 from expander.retail_coverage import load_behaviors, retail_coverage
 from expander.retail_generation import generate_retail
 from expander.snapshots import publish
@@ -52,16 +58,17 @@ PREVIOUS = ROOT / "runs/retail-r2-20261118/retail/expanded.json"
 NOVEMBER_18 = ROOT / "runs/release-20261118/retail/expanded.json"
 FIRST_NOVEMBER_30 = ROOT / "runs/retail-r3-20261130/retail/expanded.json"
 NOVEMBER_30 = ROOT / "runs/retail-r4-20261130/retail/expanded.json"
-RELEASE = "retail-r5-20261203"
+DECEMBER_3 = ROOT / "runs/retail-r5-20261203/retail/expanded.json"
+RELEASE = "retail-r6-20261211"
 OUT = ROOT / "runs" / RELEASE
 JUDGE_MAX_ACCURACY = 0.6
 # Identity review: at most 10% of generated customers may be flagged as fake, and the
 # judge must flag at least 75% of the November 30 placeholder identities used as controls.
 IDENTITY_MAX_FLAG_RATE = 0.1
 IDENTITY_MIN_CONTROL_RATE = 0.75
-# Share of customers in the seed's 20 cities. The rest live in the same states' other
-# cities, weighted by population.
-SEED_CITY_SHARE = 0.45
+# Customers live in the seed's states in the seed's state mix, and within a state in its
+# cities by population, the seed's 20 cities included, with no extra weight on those.
+SEED_CITY_SHARE = None
 
 
 def cohort(original, data):
@@ -108,6 +115,10 @@ def main():
         split_shipment_rate=generation["split_shipment_rate"],
         style="seed",
     )
+    departures = retail_departures(
+        split_shipment_rate=generation["split_shipment_rate"],
+        repeated_items=manifest["repeated_items"],
+    )
     seconds = round(time.perf_counter() - start, 2)
     assert digest(pristine) == before
     additions = split(pristine, expanded)
@@ -139,26 +150,41 @@ def main():
 
     fidelity = retail_fidelity(pristine, cohort(pristine, expanded), personal=False)
     population = retail_population(pristine, cohort(pristine, expanded))
-    identities = retail_identities(pristine, cohort(pristine, expanded), identity)
+    identities = retail_identities(
+        pristine, cohort(pristine, expanded), identity, geography=geography
+    )
+    exact = retail_exact_rules(pristine, cohort(pristine, expanded), departures=departures)
     comparisons, population_comparisons, identity_comparisons = {}, {}, {}
+    exact_comparisons = {}
     earlier_releases = {}
     for name, path in (
         ("november_18", NOVEMBER_18),
         ("november_19", PREVIOUS),
         ("first_november_30", FIRST_NOVEMBER_30),
         ("november_30", NOVEMBER_30),
+        ("december_3", DECEMBER_3),
     ):
         if path.exists():
             earlier = cohort(pristine, json.loads(path.read_text()))
             earlier_releases[name] = earlier
             comparisons[name] = retail_fidelity(pristine, earlier, personal=False)
             population_comparisons[name] = retail_population(pristine, earlier)
-            identity_comparisons[name] = retail_identities(pristine, earlier, identity)
+            identity_comparisons[name] = retail_identities(
+                pristine, earlier, identity, geography=geography
+            )
+            exact_comparisons[name] = retail_exact_rules(pristine, earlier, departures=departures)
     print(
         "identities",
         identities["passed"],
         {k: v["passed"] for k, v in identities["checks"].items()},
         {k: v["passed"] for k, v in identity_comparisons.items()},
+        flush=True,
+    )
+    print(
+        "exact rules",
+        exact["passed"],
+        exact["failed"],
+        {k: len(v["failed"]) for k, v in exact_comparisons.items()},
         flush=True,
     )
     print(
@@ -317,6 +343,8 @@ def main():
         "population_comparisons": population_comparisons,
         "identities": identities,
         "identity_comparisons": identity_comparisons,
+        "exact_rules": exact,
+        "exact_rule_comparisons": exact_comparisons,
         "identity_review": identity_review,
         "blind_judge": blind,
         "native": native,
@@ -333,6 +361,7 @@ def main():
         "orders_indistinguishable": fidelity["orders"]["passed"],
         "population_realistic": population["passed"],
         "identities_unique_and_realistic": identities["passed"],
+        "exact_rules": exact["passed"],
         "blind_judge": blind["this_release"]["mean_accuracy"] <= JUDGE_MAX_ACCURACY,
         "identity_judge": identity_review["this_release"]["generated_flag_rate"]
         <= IDENTITY_MAX_FLAG_RATE

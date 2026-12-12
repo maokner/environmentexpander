@@ -154,6 +154,15 @@ def test_realism_audit_fails_dropped_nulls_and_reused_dates(source, tmp_path):
     assert "invoice.seed_value_reuse:total" in str(failure.value)
 
 
+def test_realism_audit_fails_values_the_seed_never_shows(source, tmp_path):
+    recipe = grown(source)
+    invoice = next(e for e in recipe.entities if e.table == "invoice")
+    # Seed totals run 1 to 50; a total in the thousands is a value shape the seed never shows.
+    invoice.generators["total"] = Generator(kind="number", min=1000, max=4000)
+    with pytest.raises(ValueError, match=r"invoice\.novel_values:total"):
+        build(source, recipe, tmp_path / "out", allow_model=False)
+
+
 def test_jittered_dates_keep_the_seed_order_against_the_parent(tmp_path):
     root = tmp_path / "source"
     root.mkdir()

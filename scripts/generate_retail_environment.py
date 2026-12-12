@@ -1,7 +1,8 @@
 """Generate a fresh programmatic retail cohort and publish an executable snapshot.
 
-Customers get real-world identities from the reviewed vocabularies, and orders recombine
-the seed's histories and catalog, with no model calls.
+Customers get real-world identities from the reviewed vocabularies, and wallets, order
+histories and baskets are drawn from distributions fitted to the seed and its catalog, with
+no model calls.
 """
 
 import argparse
@@ -41,7 +42,12 @@ def generate(checkout, output, seed):
     }
     validation, quality = (
         audit(original, additions, "retail", unique_baskets=False, policy="seed"),
-        retail_identities(original, additions, reviewed_vocabulary("identity")),
+        retail_identities(
+            original,
+            additions,
+            reviewed_vocabulary("identity"),
+            geography=reviewed_vocabulary("geography"),
+        ),
     )
     if not validation["passed"] or not quality["passed"]:
         raise ValueError("New cohort failed upstream financial/reference/customer checks")
@@ -94,7 +100,7 @@ def generate(checkout, output, seed):
         "customer_quality": quality,
         "status": "candidate",
         "training_ready": False,
-        "method": "Sampled seed customer histories with catalog baskets, and real-world identities and addresses from the reviewed vocabularies. No model calls.",
+        "method": generation["method"],
     }
     save(generated / "report.json", report)
     publish(generated, output / "snapshot", checkout)

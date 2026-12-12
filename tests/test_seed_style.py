@@ -1,5 +1,7 @@
 import copy
+import itertools
 import json
+import random
 from collections import Counter
 from pathlib import Path
 
@@ -10,6 +12,9 @@ from expander.fidelity import (
     PERSONAL_FEATURES,
     auc,
     chi_square_p,
+    email_birth_year,
+    retail_departures,
+    retail_exact_rules,
     retail_fidelity,
     retail_identities,
     retail_population,
@@ -17,10 +22,14 @@ from expander.fidelity import (
 from expander.retail_generation import (
     capped,
     generate_retail,
+    interleave,
+    key_orders,
     length_matched_weights,
     share_matched_weights,
+    shuffled_histories,
     street_suffix,
 )
+from expander.retail_identity import RealisticIdentities
 from expander.tau_expansion import audit
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -155,7 +164,7 @@ def test_blind_judge_scores_each_record_once(monkeypatch):
 def test_seed_style_addresses_come_from_the_reviewed_vocabulary(seed, build):
     _, manifest, additions = build
     assert manifest["geography"] == "reviewed vocabulary"
-    assert manifest["template_sampling"] == "with replacement"
+    assert manifest["history_sampling"] == "fitted seed distributions"
     streets = set(GEOGRAPHY["streets"])
     seed_states = {u["address"]["state"] for u in seed["users"].values()}
     for user in additions["users"].values():
@@ -192,6 +201,8 @@ def test_population_checks_pass_the_build_and_fail_a_tiled_seed_copy(seed, build
     assert not result["checks"]["zip_sharing"]["passed"]
     assert not result["checks"]["shared_addresses"]["passed"]
     assert not result["checks"]["street_concentration"]["passed"]
+    # Every customer's whole history repeats in the other copies.
+    assert not result["checks"]["history_repeats"]["passed"]
     assert result["checks"]["natural_variation"]["p_values"]["order_status"] == 1
 
 
@@ -245,7 +256,13 @@ def test_real_world_identities_are_unique_and_keep_seed_system_formats(seed, rea
     assert set(manifest["personal_formats_not_in_seed"]) == {"emails", "street_numbers", "suites"}
     names = {(u["name"]["first_name"], u["name"]["last_name"]) for u in users}
     seed_names = {(u["name"]["first_name"], u["name"]["last_name"]) for u in seed["users"].values()}
-    assert len(names) == len(users) and not names & seed_names
+    # Full names may repeat as real ones do, but never copy a seed customer's, and name
+    # plus ZIP code stays unique for the tau2 lookup tool.
+    assert not names & seed_names
+    lookups = {
+        (u["name"]["first_name"], u["name"]["last_name"], u["address"]["zip"]) for u in users
+    }
+    assert len(lookups) == len(users)
     emails = {u["email"] for u in users}
     assert len(emails) == len(users)
     assert not any(e.endswith("@example.com") for e in emails)
@@ -257,16 +274,26 @@ def test_real_world_identities_are_unique_and_keep_seed_system_formats(seed, rea
         assert key == user["user_id"]
         assert user["name"]["first_name"] in IDENTITY["first_names"]
         assert user["name"]["last_name"] in IDENTITY["last_names"]
-    result = retail_identities(seed, additions, IDENTITY)
+    result = retail_identities(seed, additions, IDENTITY, geography=GEOGRAPHY)
     assert result["passed"], result["checks"]
+    for check in (
+        "full_name_repeats",
+        "heritage_coherence",
+        "birth_year_coherence",
+        "regional_email_providers",
+        "residential_zip_codes",
+        "house_numbers",
+        "unit_numbers",
+    ):
+        assert check in result["checks"]
 
 
 def test_identity_checks_fail_placeholder_identities(seed, build):
     _, _, additions = build
-    result = retail_identities(seed, additions, IDENTITY)
+    result = retail_identities(seed, additions, IDENTITY, geography=GEOGRAPHY)
     assert not result["passed"]
     assert not result["checks"]["placeholder_emails"]["passed"]
-    assert not result["checks"]["unique_full_names"]["passed"]
+    assert not result["checks"]["full_name_repeats"]["passed"]
     assert not result["checks"]["email_providers"]["passed"]
 
 
@@ -345,3 +372,122 @@ def test_new_seed_style_builds_default_to_real_world_identities(seed):
     assert manifest["geography"] == "reviewed vocabulary"
     new = [u for k, u in expanded["users"].items() if k not in seed["users"]]
     assert not any(u["email"].endswith("@example.com") for u in new)
+
+
+SPLITS = retail_departures(split_shipment_rate=0.2)
+
+
+def test_seed_style_records_follow_the_seed_record_by_record(seed, realistic):
+    _, additions = realistic
+    result = retail_exact_rules(seed, additions, departures=SPLITS)
+    assert result["passed"], result["failed"]
+    assert result["checks"]["orders.fulfillment_count"]["declared_departures"]["2"]["count"]
+    # Every dictionary lists its keys in an order the seed uses, at every nesting level.
+    seed_orders = set(key_orders(seed["users"], ("users",)))
+    seed_orders |= set(key_orders(seed["orders"], ("orders",)))
+    generated = set(key_orders(additions["users"], ("users",)))
+    generated |= set(key_orders(additions["orders"], ("orders",)))
+    assert generated <= seed_orders
+    cards = [
+        p
+        for u in additions["users"].values()
+        for p in u["payment_methods"].values()
+        if p["source"] == "credit_card"
+    ]
+    assert {c["last_four"][0] for c in cards} <= {
+        p["last_four"][0]
+        for u in seed["users"].values()
+        for p in u["payment_methods"].values()
+        if p["source"] == "credit_card"
+    }
+    balances = [
+        p["balance"]
+        for u in additions["users"].values()
+        for p in u["payment_methods"].values()
+        if p["source"] == "gift_card"
+    ]
+    assert balances and max(balances) <= 100 and all(float(b).is_integer() for b in balances)
+
+
+def test_exact_rules_catch_values_the_seed_never_has(seed, realistic):
+    _, additions = realistic
+    broken = copy.deepcopy(additions)
+    user = next(u for u in broken["users"].values() if u["payment_methods"])
+    for payment in user["payment_methods"].values():
+        if payment["source"] == "gift_card":
+            payment["balance"] = 250.0
+        if payment["source"] == "credit_card":
+            payment["last_four"] = "0123"
+    order = next(iter(broken["orders"].values()))
+    broken["orders"][order["order_id"]] = dict(reversed(list(order.items())))
+    result = retail_exact_rules(seed, broken, departures=SPLITS)
+    assert "orders.key_order" in result["failed"]
+    assert {"users.gift_balance", "users.last_four_first_digit"} & set(result["failed"])
+    # Without the declared departures, split shipments are a value the seed never has and
+    # baskets that never repeat an item miss a seed value.
+    failed = retail_exact_rules(seed, additions)["failed"]
+    assert {"orders.fulfillment_count", "orders.repeated_item"} <= set(failed)
+
+
+def test_generated_orders_are_spread_through_the_table(seed, realistic):
+    _, additions = realistic
+    orders = list(additions["orders"].values())
+    same = sum(a["user_id"] == b["user_id"] for a, b in itertools.pairwise(orders))
+    assert same / len(orders) < 0.02
+    position = {o["order_id"]: i for i, o in enumerate(orders)}
+    for user in additions["users"].values():
+        assert [position[o] for o in user["orders"]] == sorted(position[o] for o in user["orders"])
+
+
+def test_interleaving_keeps_each_sequence_in_order():
+    merged = interleave(list("abc"), [1, 2, 3, 4], random.Random(1))
+    assert [x for x in merged if isinstance(x, str)] == list("abc")
+    assert [x for x in merged if isinstance(x, int)] == [1, 2, 3, 4]
+    histories = {"u": ["u1", "u2", "u3"], "v": ["v1", "v2"]}
+    shuffled = shuffled_histories(histories, random.Random(2))
+    assert sorted(shuffled) == ["u1", "u2", "u3", "v1", "v2"]
+    assert [o for o in shuffled if o.startswith("u")] == ["u1", "u2", "u3"]
+    assert [o for o in shuffled if o.startswith("v")] == ["v1", "v2"]
+
+
+def test_names_agree_on_heritage_and_birth_cohort():
+    model = RealisticIdentities(IDENTITY, unique_names=False)
+    rng = random.Random(5)
+    names = [model.name(rng) for _ in range(4000)]
+    first_major, last_major = model.majority_groups()
+    pairs = [(first_major.get(n["first_name"]), last_major.get(n["last_name"])) for n in names]
+    pairs = [(a, b) for a, b in pairs if a and b]
+    expected, independent = model.heritage_agreement()
+    assert expected > independent + 0.05
+    assert abs(sum(a == b for a, b in pairs) / len(pairs) - expected) < 0.03
+    profiles = IDENTITY["first_name_profiles"]
+    for name in names[:500]:
+        decade = next(
+            d
+            for d in profiles[name["first_name"]]["decades"]
+            if d.startswith(str(name["birth_year"])[:3])
+        )
+        assert profiles[name["first_name"]]["decades"][decade] > 0
+
+
+def test_email_birth_year_reads_years_as_a_person_would():
+    assert email_birth_year("maria.lopez1987") == 1987
+    assert email_birth_year("jsmith84") == 1984
+    assert email_birth_year("kev03") == 2003
+    assert email_birth_year("anna.k21") is None
+    assert email_birth_year("bob123") is None
+    assert email_birth_year("dana_white") is None
+
+
+def test_every_city_has_valid_area_codes_and_residential_zip_codes():
+    claimed = {}
+    for state, cities in GEOGRAPHY["states"].items():
+        for city, entry in cities.items():
+            assert entry["zip_codes"], (state, city)
+            assert set(entry["zip_residents"]) == set(entry["zip_codes"])
+            assert entry["area_codes"], (state, city)
+            for code in entry["area_codes"]:
+                assert len(code) == 3 and code[0] in "23456789" and code[1] != "9"
+                assert code[1:] != "11" and code != "555"
+                assert claimed.setdefault(code, state) == state, code
+            assert 0 <= entry["unit_share"] <= 1
